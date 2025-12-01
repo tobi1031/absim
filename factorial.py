@@ -1,20 +1,23 @@
 import itertools
 import subprocess
 import os
+import time
 import sys
 
-uniqId = sys.argv[1]
+# uniqId = sys.argv[1]
 
-numClients = [150, 300]
-numServers = [50]
-numWorkload = [200]
+# numClients = [150, 300]
+numClients = [2]
+numServers = [2]
+numWorkload = [10]
 workloadModel = ["poisson"]
-serverConcurrency = [4]
+serverConcurrency = [1]
 serviceTime = [4]
 # utilization = [0.4, 0.45]
 utilization = [0.99]
+probeCostFraction = [0.1]
 serviceTimeModel = ["random.expovariate"]
-replicationFactor = [3]
+replicationFactor = [1]
 selectionStrategy = ["expDelay"]
 rateInterval = [20]
 cubicC = [0.000004]
@@ -26,11 +29,11 @@ accessPattern = ["uniform"]
 nwLatencyBase = [2.0]
 nwLatencyMu = [0]
 nwLatencySigma = [0]
-simulationDuration = [600000]
-seed = [int(uniqId)]
-numRequests = [600000]
+simulationDuration = [100]
+seed = [int(time.time())]
+numRequests = [30]
 # expScenario = ["heterogenousStaticServiceTimeScenario"]
-expScenario = ["timeVaryingServiceTimeServers"]
+expScenario = ["base"]
 demandSkew = [0.0]
 highDemandFraction = [0.0]
 # slowServerFraction = [0.3, 0.5, 0.7]
@@ -39,11 +42,17 @@ highDemandFraction = [0.0]
 # timeVaryingDrift = [0]
 slowServerFraction = [0]
 slowServerSlowness = [0]
-intervalParam = [10, 50, 100, 200, 300, 500]
+# intervalParam = [10, 50, 100, 200, 300, 500]
+intervalParam = [10]
 timeVaryingDrift = [5]
+# Current configuration
+# clientTypes = ["C3"]
+# clientTypes = ["Pod2"]
+# clientTypes = ["L2"]
+# clientTypes = ["Prequal"]
+clientTypes = ["PALB"]
 
-
-logFolder = "post-nsdi-tv-sweep" + uniqId
+logFolder = clientTypes[0]
 # logFolder = "paperSkewSweep" + uniqId
 
 if not os.path.exists(logFolder):
@@ -79,10 +88,12 @@ LIST = [numClients,
         slowServerSlowness,
         intervalParam,
         timeVaryingDrift,
+        clientTypes,  # Add clientTypes to the list
+        probeCostFraction,
         ]
 PARAM_COMBINATIONS = list(itertools.product(*LIST))
 
-print len(PARAM_COMBINATIONS)
+print(len(PARAM_COMBINATIONS))
 
 basePath = os.getcwd()
 
@@ -100,80 +111,84 @@ for combination in PARAM_COMBINATIONS:
             demandSkew, highDemandFraction, \
             slowServerFraction, \
             slowServerSlowness, intervalParam, \
-            timeVaryingDrift, = combination
+            timeVaryingDrift, clientTypes, probeCostFraction = combination  # Add clientTypes
 
-        os.chdir(basePath + "/simulations")
+        os.chdir(basePath + "/simulations") # 改变工作目录到指定路径
         backpressure = ""
 
         if (selectionStrategy == "expDelay"):
             backpressure = "--backpressure"
 
-        cmd = "python factorialExperiment.py \
-                --numClients %s\
-                --numServers %s\
-                --numWorkload %s\
-                --workloadModel %s\
-                --serverConcurrency %s\
-                --serviceTime %s\
-                --utilization %s\
-                --serviceTimeModel %s\
-                --replicationFactor %s\
-                --selectionStrategy %s \
-                --shadowReadRatio %s\
-                --rateInterval %s\
-                --cubicC %s\
-                --cubicSmax %s\
-                --cubicBeta %s\
-                --hysterisisFactor %s\
-                --accessPattern %s\
-                --nwLatencyBase %s\
-                --nwLatencyMu %s\
-                --nwLatencySigma %s\
-                --expPrefix %s\
-                --simulationDuration %s\
-                --seed %s\
-                --numRequests %s\
-                --expScenario %s\
-                --demandSkew %s\
-                --highDemandFraction %s\
-                --slowServerFraction %s\
-                --slowServerSlowness %s\
-                --intervalParam %s\
-                --timeVaryingDrift %s\
-                --logFolder %s %s"\
-                  % (numClients,
-                     numServers,
-                     numWorkload,
-                     workloadModel,
-                     serverConcurrency,
-                     serviceTime,
-                     utilization,
-                     serviceTimeModel,
-                     replicationFactor,
-                     selectionStrategy,
-                     shadowReadRatio,
-                     rateInterval,
-                     cubicC,
-                     cubicSmax,
-                     cubicBeta,
-                     hysterisisFactor,
-                     accessPattern,
-                     nwLatencyBase,
-                     nwLatencyMu,
-                     nwLatencySigma,
-                     selectionStrategy,
-                     simulationDuration,
-                     seed,
-                     numRequests,
-                     expScenario,
-                     demandSkew,
-                     highDemandFraction,
-                     slowServerFraction,
-                     slowServerSlowness,
-                     intervalParam,
-                     timeVaryingDrift,
-                     logFolder,
-                     backpressure)
+        cmd = ("python3 factorialExperiment.py "
+               "--numClients %s "
+               "--numServers %s "
+               "--numWorkload %s "
+               "--workloadModel %s "
+               "--serverConcurrency %s "
+               "--serviceTime %s "
+               "--utilization %s "
+               "--serviceTimeModel %s "
+               "--replicationFactor %s "
+               "--selectionStrategy %s "
+               "--shadowReadRatio %s "
+               "--rateInterval %s "
+               "--cubicC %s "
+               "--cubicSmax %s "
+               "--cubicBeta %s "
+               "--hysterisisFactor %s "
+               "--accessPattern %s "
+               "--nwLatencyBase %s "
+               "--nwLatencyMu %s "
+               "--nwLatencySigma %s "
+               "--expPrefix %s "
+               "--simulationDuration %s "
+               "--seed %s "
+               "--numRequests %s "
+               "--expScenario %s "
+               "--demandSkew %s "
+               "--highDemandFraction %s "
+               "--slowServerFraction %s "
+               "--slowServerSlowness %s "
+               "--intervalParam %s "
+               "--timeVaryingDrift %s "
+               "--clientTypes %s "
+               "--probeCostFraction %s "
+               "--logFolder %s %s") % (
+                   numClients,
+                   numServers,
+                   numWorkload,
+                   workloadModel,
+                   serverConcurrency,
+                   serviceTime,
+                   utilization,
+                   serviceTimeModel,
+                   replicationFactor,
+                   selectionStrategy,
+                   shadowReadRatio,
+                   rateInterval,
+                   cubicC,
+                   cubicSmax,
+                   cubicBeta,
+                   hysterisisFactor,
+                   accessPattern,
+                   nwLatencyBase,
+                   nwLatencyMu,
+                   nwLatencySigma,
+                   selectionStrategy,
+                   simulationDuration,
+                   seed,
+                   numRequests,
+                   expScenario,
+                   demandSkew,
+                   highDemandFraction,
+                   slowServerFraction,
+                   slowServerSlowness,
+                   intervalParam,
+                   timeVaryingDrift,
+                   clientTypes,
+                   probeCostFraction,
+                   logFolder,
+                   backpressure)
         proc = subprocess.Popen(cmd.split(),
                                 stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
@@ -181,8 +196,10 @@ for combination in PARAM_COMBINATIONS:
         out, err = proc.communicate()
 
         if (proc.returncode != 0):
-            print ' '.join(map(lambda x: str(x), combination)) + " ERROR"
+            print(err.decode('utf-8'))  # Decode bytes to string
+            print(' '.join(map(lambda x: str(x), combination)) + " ERROR")
         else:
+            print(out.decode('utf-8'))
             os.chdir(basePath + "/plotting")
             cmd = "Rscript factorialResults.r %s %s"\
                 % (selectionStrategy, logFolder)
@@ -191,12 +208,12 @@ for combination in PARAM_COMBINATIONS:
                                     stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE)
             out, err = proc.communicate()
-            for line in out.split("\n"):
+            for line in out.decode('utf-8').split("\n"):  # Decode bytes to string
                 if (selectionStrategy in line):
                     parts = line.split()
                     for i in range(len(parts)):
                         parts[i] = parts[i][1:-1]
-                    print ' '.join(map(lambda x: str(x), combination))\
-                        + " " + ' '.join(parts)
+                    print(' '.join(map(lambda x: str(x), combination))\
+                        + " " + ' '.join(parts))
                     sys.stdout.flush()
         os.chdir(basePath)

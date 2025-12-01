@@ -1,19 +1,19 @@
-import SimPy.Simulation as Simulation
+from simpy import Process
 import random
+import env
 
-
-class MuUpdater(Simulation.Process):
+class MuUpdater(Process):
 
     def __init__(self, server, intervalParam, serviceTime, rateChangeFactor):
         self.server = server
         self.intervalParam = intervalParam
         self.serviceTime = serviceTime
         self.rateChangeFactor = rateChangeFactor
-        Simulation.Process.__init__(self, name='MuUpdater')
+        # Simulation.Process.__init__(self, name='MuUpdater')
 
     def run(self):
         while(1):
-            yield Simulation.hold, self,
+            # yield Simulation.hold, self,
 
             if (random.uniform(0, 1.0) >= 0.5):
                 rate = 1/float(self.serviceTime)
@@ -22,5 +22,5 @@ class MuUpdater(Simulation.Process):
                 rate = 1/float(self.serviceTime)
                 rate += self.rateChangeFactor * rate
                 self.server.serviceTime = 1/float(rate)
-            # print Simulation.now(), self.server.id, self.server.serviceTime
-            yield Simulation.hold, self,  self.intervalParam
+            print(env.env.now, self.server.id, self.server.serviceTime)
+            yield env.env.timeout(self.intervalParam)

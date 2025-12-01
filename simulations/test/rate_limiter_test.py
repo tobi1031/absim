@@ -18,7 +18,7 @@ class Observer(Simulation.Process):
 
     def test1(self):
         yield Simulation.hold, self,
-        rl = client.RateLimiter("RL-1", self, 10, 20)
+        rl = C3client.RateLimiter("RL-1", self, 10, 20)
         rl.rate = 5   # Five tokens per 20ms
         rl.tokens = 10
         assert rl.getTokens() == 10
@@ -43,7 +43,7 @@ class Observer(Simulation.Process):
 
     def test2(self):
         yield Simulation.hold, self,
-        rl = client.RateLimiter("RL-1", self, 10, 20)
+        rl = C3client.RateLimiter("RL-1", self, 10, 20)
         rl.rate = 5   # Five tokens per 20ms
         rl.tokens = 10
         assert rl.getTokens() == 10
@@ -81,7 +81,7 @@ class Observer(Simulation.Process):
 
     def test3(self):
         yield Simulation.hold, self,
-        rl = client.RateLimiter("RL-1", self, 10, 20)
+        rl = C3client.RateLimiter("RL-1", self, 10, 20)
         rl.rate = 5   # Five tokens per 20ms
         rl.tokens = 10
         assert rl.getTokens() == 10

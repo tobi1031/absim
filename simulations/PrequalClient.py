@@ -1,0 +1,228 @@
+import simpy
+import random
+import env
+import constants
+from collections import deque
+from DeliverMessage import DeliverMessageWithDelay
+from Probe import Probe
+from monitor import Monitor
+
+class PrequalClient:
+    """
+    Prequal Load Balancer Client Implementation.
+    
+    Implements the core ideas from "Load is not what you should balance: Introducing Prequal":
+    - Hot-Cold Lexicographic (HCL) rule for replica selection.
+    - Asynchronous and Synchronous probing modes.
+    - Focus on RIF (Requests-In-Flight) and Estimated Latency.
+    """
+
+    MODE_SYNC = "sync"
+    MODE_ASYNC = "async"
+
+    def __init__(self, id_, servers, demandWeight, mode=MODE_ASYNC,
+                 pool_size=16, probe_timeout=100, probe_interval = 2, 
+                 r_probe=3, r_remove=1, QRIF=0.84):
+        """
+        Initializes the Prequal client.
+        
+        Args:
+            env: SimPy environment.
+            servers: List of server objects.
+            networkLatencyGenerator: Function to generate network delay.
+            mode: 'sync' or 'async'.
+            pool_size: Max size of the async probe pool.
+            probe_timeout: Time (in sim time units) after which a probe is considered stale.
+            r_probe: Number of probes to send per query (for async mode, influences pool refill).
+            r_remove: Number of probes to remove from the pool per query (for staleness/degradation control).
+            QRIF: Quantile threshold for distinguishing 'hot' vs 'cold' replicas.
+        """
+        self.id = id_
+        self.servers = servers
+        self.mode = mode
+        self.demandWeight = demandWeight
+        
+        # Prequal-specific parameters
+        self.pool_size = pool_size
+        self.probe_timeout = probe_timeout
+        self.probe_interval = probe_interval
+        self.r_probe = r_probe
+        self.r_remove = r_remove
+        self.QRIF = QRIF
+        
+        # Core state tracking
+        self.pendingRequestsMap = {s: 0 for s in servers}
+        self.taskSentTimeTracker = {}
+        self.id = random.randint(1000, 9999)
+        self.taskCounter = 0
+
+        # --- Async Mode State ---
+        # Probe Pool: A list of tuples (server, feedback_dict, timestamp, reuse_count)
+        self.probe_pool = deque(maxlen=self.pool_size)
+        self.total_probes_received = 0 # For estimating RIF distribution
+
+        # --- Monitors ---
+        self.pendingRequestsMonitor = Monitor(name="PendingRequests")
+        self.latencyTrackerMonitor = Monitor(name="ResponseHandler")
+        self.rateMonitor = Monitor(name="AlphaMonitor")
+        self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
+        self.tokenMonitor = Monitor(name="TokenMonitor")
+        self.edScoreMonitor = Monitor(name="edScoreMonitor")# Will log HCL components
+
+        # Start async probing loop if in async mode
+        if self.mode == self.MODE_ASYNC:
+            env.env.process(self._async_probing_loop())
+
+    def _async_probing_loop(self):
+        """Background process that continuously refills the probe pool."""
+        while True:
+            # Determine how many probes to send based on r_probe and current pool state
+            # Simplified: just send one probe per loop iteration at a fixed rate
+            # A more accurate model would tie it to query arrival rate.
+
+            server_to_probe = random.sample(self.servers, k=min(self.r_probe, len(self.servers)))
+            for s in server_to_probe:
+                env.env.process(self._send_async_probe(s))
+            yield env.env.timeout(self.probe_interval) # Adjust probing interval as needed
+
+    def _send_async_probe(self, server):
+        """Sends an async probe and adds the result to the pool upon receipt."""
+        probe = Probe(self, server)
+        feedback = yield env.env.process(probe.sendProbe())
+        
+        # Add to pool with current timestamp
+        self.probe_pool.append({
+            'server': server,
+            'feedback': feedback,
+            'timestamp': env.env.now,
+            'reuse_count': 0
+        })
+        self.total_probes_received += 1
+
+        # Enforce pool size limit (FIFO eviction if full)
+        if len(self.probe_pool) > self.pool_size:
+            self.probe_pool.popleft()
+
+    def _send_sync_probe(self, server):
+        """Helper to send a single sync probe."""
+        probe = Probe(self, server)
+        feedback = yield env.env.process(probe.sendProbe()) # Returns a generator
+        return feedback
+
+    def _get_fresh_probes_sync(self):
+        """Synchronously probes probe all replicas from the set."""
+        
+        # Collect all results
+        fresh_probes = []
+        for s in self.servers:
+            feedback = env.env.process(self._send_sync_probe(s))
+            fresh_probes.append({'server': s, 'feedback': feedback})
+        return fresh_probes
+
+    def _remove_stale_or_worst_probes(self):
+        """Implements probe removal to combat staleness and degradation."""
+        probes_to_remove = int(self.r_remove)
+        for _ in range(probes_to_remove):
+            if not self.probe_pool:
+                break
+            # Alternate between removing oldest and worst (simplified: always remove oldest for now)
+            # A full implementation would track 'worst' based on HCL ranking.
+            self.probe_pool.popleft() # Remove oldest
+
+    def _classify_hot_cold(self, probe_list):
+        """Classifies probes as 'hot' or 'cold' based on RIF and QRIF."""
+        if not probe_list:
+            return [], []
+
+        # Extract RIF values (queueSizeAfter is the server-side RIF)
+        rif_values = [p['feedback']['queueSizeAfter'] for p in probe_list]
+        rif_values.sort()
+        # Estimate the QRIF quantile
+        idx = min(int(self.QRIF * len(rif_values)), len(rif_values) - 1)
+        rif_threshold = rif_values[idx] if rif_values else 0
+
+        hot_probes = []
+        cold_probes = []
+        for p in probe_list:
+            if p['feedback']['queueSizeAfter'] > rif_threshold:
+                hot_probes.append(p)
+            else:
+                cold_probes.append(p)
+        return hot_probes, cold_probes
+
+    def schedule(self, task):
+        """Main scheduling logic using the Prequal HCL rule."""
+
+        # Select candidate probes based on mode
+        candidate_probes = []
+        if self.mode == self.MODE_SYNC:
+            candidate_probes = yield env.env.process(self._get_fresh_probes_sync())
+        else: # ASYNC mode
+            # Use the current probe pool as candidates
+            # Filter out stale probes
+            current_time = env.env.now
+            valid_probes = [
+                p for p in self.probe_pool 
+                if (current_time - p['timestamp']) <= self.probe_timeout
+            ]
+            candidate_probes = valid_probes[:]
+
+        # Fallback if no probes are available
+        # 感觉应该实现fallback是weighted round robin
+        if not candidate_probes:
+            chosen_server = random.choice(self.servers)
+            self._send_task(task, chosen_server)
+            return
+
+        # --- Prequal HCL Rule ---
+        hot_probes, cold_probes = self._classify_hot_cold(candidate_probes)
+
+        if hot_probes and not cold_probes:
+            # All are hot: choose the one with lowest RIF (queueSizeAfter)
+            chosen_probe = min(hot_probes, key=lambda p: p['feedback']['queueSizeAfter'])
+        elif cold_probes:
+            # There are cold ones: choose the one with lowest estimated latency
+            # Estimated latency = waitingTime + serviceTime
+            chosen_probe = min(cold_probes, key=lambda p: p['feedback']['waitingTime'] + p['feedback']['serviceTime'])
+        else:
+            chosen_probe = random.choice(candidate_probes)
+
+        chosen_server = chosen_probe['server']
+        # Log the decision metrics for edScoreMonitor
+        fb = chosen_probe['feedback']
+        est_latency = fb['waitingTime'] + fb['serviceTime']
+        self.edScoreMonitor.observe(f"{chosen_server.id} {fb['queueSizeAfter']} {fb['serviceTime']} {est_latency} {self.QRIF}")
+
+        self._send_task(task, chosen_server)
+
+        # Wait for the task to complete
+        yield env.env.process(task.completionEvent)
+        delay = constants.NW_LATENCY_BASE + \
+            random.normalvariate(constants.NW_LATENCY_MU,
+                                 constants.NW_LATENCY_SIGMA)
+        yield env.env.timeout(delay)
+        self.onResponseReceived(chosen_server, task)
+
+        # In async mode, perform probe maintenance
+        if self.mode == self.MODE_ASYNC:
+            self._remove_stale_or_worst_probes()
+
+    def _send_task(self, task, server):
+        """Sends the actual task and updates bookkeeping."""
+        self.pendingRequestsMap[server] += 1
+        self.taskSentTimeTracker[task] = env.env.now
+        self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
+        
+        latency = constants.NW_LATENCY_BASE + \
+            random.normalvariate(constants.NW_LATENCY_MU,
+                                 constants.NW_LATENCY_SIGMA)
+        env.env.process(DeliverMessageWithDelay(task, latency, server))
+
+    def onResponseReceived(self, server, task):
+        """Callback when a response is received."""
+        self.pendingRequestsMap[server] -= 1
+        self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
+
+        latency = env.env.now - self.taskSentTimeTracker[task]
+        self.latencyTrackerMonitor.observe(f"{server.id} {latency}")
+        del self.taskSentTimeTracker[task]
