@@ -90,7 +90,6 @@ def runExperiment(args):
                                  probeCostFraction=args.probeCostFraction)
             servers.append(serv)
     elif(args.expScenario == "heterogenousStaticServiceTimeScenario"):
-        baseServiceTime = args.serviceTime
 
         assert args.slowServerFraction >= 0 and args.slowServerFraction < 1.0
         assert args.slowServerSlowness >= 0 and args.slowServerSlowness < 1.0
@@ -101,7 +100,7 @@ def runExperiment(args):
 
         if(args.slowServerFraction > 0.0):
             slowServerRate = (args.serverConcurrency *
-                              1/float(baseServiceTime)) *\
+                              1/float(args.serviceTime)) *\
                 args.slowServerSlowness
             numSlowServers = int(args.slowServerFraction * args.numServers)
             slowServerRates = [slowServerRate] * numSlowServers
@@ -118,11 +117,11 @@ def runExperiment(args):
                                     1/float(args.serviceTime)] * args.numServers
 
         random.shuffle(serviceRatePerServer)
-        # print sum(serviceRatePerServer), (1/float(baseServiceTime)) * args.numServers
+        # print sum(serviceRatePerServer), (1/float(args.serviceTime)) * args.numServers
         assert sum(serviceRatePerServer) > 0.99 *\
-            (1/float(baseServiceTime)) * args.numServers
+            (1/float(args.serviceTime)) * args.numServers
         assert sum(serviceRatePerServer) <=\
-            (1/float(baseServiceTime)) * args.numServers
+            (1/float(args.serviceTime)) * args.numServers
 
         # Start the servers
         for i in range(args.numServers):
@@ -142,7 +141,8 @@ def runExperiment(args):
             serv = server.Server(i,
                                  resourceCapacity=args.serverConcurrency,
                                  serviceTime=(args.serviceTime),
-                                 serviceTimeModel=args.serviceTimeModel)
+                                 serviceTimeModel=args.serviceTimeModel,
+                                 probeCostFraction=args.probeCostFraction)
             mup = muUpdater.MuUpdater(serv, args.intervalParam,
                                       args.serviceTime,
                                       args.timeVaryingDrift)
@@ -230,7 +230,6 @@ def runExperiment(args):
     # Begin simulation
     # Simulation.simulate(until=args.simulationDuration)
     print(f"Starting simulation with duration: {args.simulationDuration}")
-    print(len(env.env._queue))
     env.env.run(until=args.simulationDuration)
     print(f"Simulation completed at time: ", env.env.now)
 
@@ -256,15 +255,19 @@ def runExperiment(args):
                                                    args.expPrefix), 'w')
     edScoreFD = open("../%s/%s_EdScore" % (args.logFolder,
                                            args.expPrefix), 'w')
-
+    serverRRFD = open("../%s/%s_serverRR" % (args.logFolder,
+                                             args.expPrefix), 'w')
     # TODO 下面所有的monitor和上面的latencyMonitor都需要重构
     for clientNode in clients:
+        # client_id timestamp server_id pending_request_count
         printMonitorTimeSeriesToFile(pendingRequestsFD,
                                      clientNode.id,
                                      clientNode.pendingRequestsMonitor)
+        # client_id timestamp server_id response_time_record_by_client
         printMonitorTimeSeriesToFile(latencyTrackerFD,
                                      clientNode.id,
                                      clientNode.latencyTrackerMonitor)
+        # backpressure related ignore
         printMonitorTimeSeriesToFile(rateFD,
                                      clientNode.id,
                                      clientNode.rateMonitor)
@@ -274,6 +277,7 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(receiveRateFD,
                                      clientNode.id,
                                      clientNode.receiveRateMonitor)
+        # client_id timestamp server_id queueSizeAfter serviceTime estimated_queue_length score
         printMonitorTimeSeriesToFile(edScoreFD,
                                      clientNode.id,
                                      clientNode.edScoreMonitor)
@@ -290,6 +294,9 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(actMonFD,
                                      serv.id,
                                      serv.actMon)   # Changed from serv.queueResource.actMon
+        printMonitorTimeSeriesToFile(serverRRFD,
+                                     serv.id,
+                                     serv.serverRRMonitor)
         print( "------- Server:%s %s ------" % (serv.id, "WaitMon"))
         print( "Mean:", serv.waitMon.mean())       # Changed from serv.queueResource.waitMon.mean()
 

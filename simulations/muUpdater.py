@@ -13,12 +13,11 @@ class MuUpdater(Process):
 
     def run(self):
         while(1):
-            # yield Simulation.hold, self,
-
-            if (random.uniform(0, 1.0) >= 0.5):
+            # uniform distribution，均匀分布。实际上就是0.5的概率
+            if (random.uniform(0, 1.0) >= 0.5): # unchanged
                 rate = 1/float(self.serviceTime)
                 self.server.serviceTime = 1/float(rate)
-            else:
+            else: # change to 1 / (1 + rateChangeFactor) * serviceTime
                 rate = 1/float(self.serviceTime)
                 rate += self.rateChangeFactor * rate
                 self.server.serviceTime = 1/float(rate)

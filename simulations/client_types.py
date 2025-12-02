@@ -34,7 +34,6 @@ def create_client(client_type, id_, serverList, replicaSelectionStrategy,
         # "bursty": BurstyClient
     }
     # client_class = client_classes.get(client_type, C3Client)
-    print("Creating client of type", client_type)
     if client_type == "C3":
         return C3Client(id_, serverList, replicaSelectionStrategy,
                         accessPattern, replicationFactor, backpressure,

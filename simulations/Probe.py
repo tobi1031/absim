@@ -23,17 +23,13 @@ class Probe:
 
         # send probe
         # network latency 
-        send_delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        send_delay = constants.get_nw_latency()
         messageProcess = DeliverMessageWithDelay()
         env.env.process(messageProcess.run(probe_task, send_delay, self.replica))
 
         # wait for response
         yield probe_task.completionEvent
-        receive_delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        receive_delay = constants.get_nw_latency()  
         yield env.env.timeout(receive_delay)
 
         # analyze response

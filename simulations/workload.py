@@ -8,7 +8,7 @@ class Workload(Process):
 
     def __init__(self, id_, latencyMonitor, clientList,
                  model, model_param, numRequests):
-        print("Workload.__init__ id_", id_, "latencyMonitor", latencyMonitor, "client count", len(clientList),
+        print("Workload init. id", id_, "latencyMonitor", latencyMonitor, "client count", len(clientList),
              "model", model, "model_param", model_param,
               "numRequests", numRequests)
         self.id = id_
@@ -27,15 +27,14 @@ class Workload(Process):
         taskCounter = 0
 
         while(self.numRequests != 0):
-            # 不理解这个没有指定时长的会得到什么
-            # yield Simulation.hold, self,
-
-            taskToSchedule = task.Task("Task" + str(self.id) + "." + str(taskCounter) ,
-                                       self.latencyMonitor)
+            # naming task by workload_id+taskCounter
+            taskToSchedule = task.Task(id_ = "Task" + str(self.id) + "." + str(taskCounter) ,
+                                       latencyMonitor = self.latencyMonitor, isProbe = False)
             taskCounter += 1
 
             # Push out a task...
             clientNode = self.weightedChoice()
+            print("[Workload] id", self.id, "producing task", taskToSchedule.id, "at", env.env.now, "on client", clientNode.id, "numRequests", self.numRequests)
 
             # print("[Workload.run] id_", self.id, "producing task", taskToSchedule.id, " at", env.env.now, "on client", clientNode.id, "numRequests", self.numRequests)
             clientNode.schedule(taskToSchedule)

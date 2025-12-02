@@ -1,5 +1,4 @@
-from symbol import factor
-from simpy import PreemptiveResource, Process
+from simpy import PreemptiveResource, Process, Interrupt
 import math
 import random
 import sys
@@ -27,7 +26,7 @@ class Server():
 
     def enqueueTask(self, task):
         executor = Executor(self, task)
-        # self.serverRRMonitor.observe(1)
+        self.serverRRMonitor.observe(1)
         env.env.process(executor.run())
 
     def getServiceTime(self):
@@ -58,20 +57,37 @@ class Executor(Process):
 
         start = env.env.now
         queueSizeBefore = len(self.server.queueResource.queue)
-
-        with self.server.queueResource.request(priority=[0 if self.task.isProbe else 1], preempt=self.task.isProbe) as req:
-            yield req # wait for acess
-            waitTime = env.env.now - start         # W_i
-            # Record wait time in our custom waitMon
-            self.server.waitMon.observe(waitTime, env.env.now)
-            factor = self.server.probeCostFraction if self.task.isProbe else 1.0
-            serviceTime = self.server.getServiceTime()  # Mu_i
-            # Record service time in our custom actMon
-            self.server.actMon.observe(serviceTime, env.env.now)
-            yield env.env.timeout(serviceTime * factor)
-            print("[Executor.run] server", self.server.id, "execucated task", self.task.id, 
-                "done, wait time", waitTime, "queue size", queueSizeBefore, "service time", serviceTime, "queue size after", len(self.server.queueResource.queue),
-                ",start at time", start, "end at time", env.env.now)
+        # print("[Executor.run] server", self.server.id, "executing task", self.task.id, 
+        #     "start at time", start, "isProbe", self.task.isProbe)
+        try:
+            with self.server.queueResource.request(priority=[10 if self.task.isProbe else 20], preempt=self.task.isProbe) as req:
+                yield req # wait for acess
+                waitTime = env.env.now - start         # W_i
+                # Record wait time in our custom waitMon
+                self.server.waitMon.observe(waitTime, env.env.now)
+                factor = self.server.probeCostFraction if self.task.isProbe else 1.0
+                serviceTime = self.server.getServiceTime()  # Mu_i
+                # Record service time in our custom actMon
+                self.server.actMon.observe(serviceTime, env.env.now)
+                # print("service time", serviceTime, "factor", factor)
+                yield env.env.timeout(serviceTime * factor)
+                print("[Executor.run] server", self.server.id, "execucated task", self.task.id, 
+                    "done, isProbe", self.task.isProbe, "wait time", waitTime, "service time", serviceTime, 
+                    "queue size before", queueSizeBefore, "queue size after", len(self.server.queueResource.queue),
+                    ",start at time", start, "end at time", env.env.now)
+        except Interrupt:
+            # Handle preemption gracefully
+            print("[Executor.run] server", self.server.id, "task", self.task.id, 
+                "was preempted at time", env.env.now)
+            # Still need to complete the task with some default values
+            waitTime = env.env.now - start
+            serviceTime = 0  # No service time if preempted
+            queueSizeAfter = len(self.server.queueResource.queue)
+            self.task.sigTaskComplete({"waitingTime": waitTime,
+                                       "serviceTime": serviceTime,
+                                       "queueSizeBefore": queueSizeBefore,
+                                       "queueSizeAfter": queueSizeAfter})
+            return
 
         queueSizeAfter = len(self.server.queueResource.queue)
         self.task.sigTaskComplete({"waitingTime": waitTime,

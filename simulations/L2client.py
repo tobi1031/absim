@@ -121,9 +121,7 @@ class L2Client:
         # wait for response 
         yield env.env.process(self.task.completionEvent)
         print("[Client]", self.id, "task", task.id, "completed at time", env.env.now)
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
         yield env.env.timeout(delay)
         self.onResponseReceived(server, task)
 
@@ -134,9 +132,7 @@ class L2Client:
         # Record pending request count after sending
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
         
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
         # Pass the client itself so ResponseHandler can call back
         messageDeliveryProcess = DeliverMessageWithDelay()
         env.env.process(messageDeliveryProcess.run(self, task, delay, server))

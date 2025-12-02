@@ -21,7 +21,7 @@ class PrequalClient:
     MODE_ASYNC = "async"
 
     def __init__(self, id_, servers, demandWeight, mode=MODE_ASYNC,
-                 pool_size=16, probe_timeout=100, probe_interval = 2, 
+                 pool_size=16, probe_timeout=100, probe_interval = 100, 
                  r_probe=3, r_remove=1, QRIF=0.84):
         """
         Initializes the Prequal client.
@@ -37,14 +37,15 @@ class PrequalClient:
             r_remove: Number of probes to remove from the pool per query (for staleness/degradation control).
             QRIF: Quantile threshold for distinguishing 'hot' vs 'cold' replicas.
         """
-        self.id = id_
+        print(f"Creating PrequalClient {id_} mode={mode} probe_timeout={probe_timeout} probe_interval={probe_interval} r_probe={r_probe} ")
+        self.id = "Prequal" + str(id_)
         self.servers = servers
         self.mode = mode
         self.demandWeight = demandWeight
         
         # Prequal-specific parameters
         self.pool_size = pool_size
-        self.probe_timeout = probe_timeout
+        self.probe_timeout = probe_timeout # probe生命周期
         self.probe_interval = probe_interval
         self.r_probe = r_probe
         self.r_remove = r_remove
@@ -53,7 +54,6 @@ class PrequalClient:
         # Core state tracking
         self.pendingRequestsMap = {s: 0 for s in servers}
         self.taskSentTimeTracker = {}
-        self.id = random.randint(1000, 9999)
         self.taskCounter = 0
 
         # --- Async Mode State ---
@@ -82,6 +82,7 @@ class PrequalClient:
 
             server_to_probe = random.sample(self.servers, k=min(self.r_probe, len(self.servers)))
             for s in server_to_probe:
+                print(f"PrequalClient {self.id} Sending async probe to server {s.id}")
                 env.env.process(self._send_async_probe(s))
             yield env.env.timeout(self.probe_interval) # Adjust probing interval as needed
 
@@ -152,11 +153,11 @@ class PrequalClient:
 
     def schedule(self, task):
         """Main scheduling logic using the Prequal HCL rule."""
-
+        print(f"PrequalClient {self.id} scheduling task {task.id}")
         # Select candidate probes based on mode
         candidate_probes = []
         if self.mode == self.MODE_SYNC:
-            candidate_probes = yield env.env.process(self._get_fresh_probes_sync())
+            candidate_probes = self._get_fresh_probes_sync()
         else: # ASYNC mode
             # Use the current probe pool as candidates
             # Filter out stale probes
@@ -170,8 +171,9 @@ class PrequalClient:
         # Fallback if no probes are available
         # 感觉应该实现fallback是weighted round robin
         if not candidate_probes:
+            print(f"PrequalClient {self.id} no probes available, sending to random server")
             chosen_server = random.choice(self.servers)
-            self._send_task(task, chosen_server)
+            self.send_task(task, chosen_server)
             return
 
         # --- Prequal HCL Rule ---
@@ -193,36 +195,40 @@ class PrequalClient:
         est_latency = fb['waitingTime'] + fb['serviceTime']
         self.edScoreMonitor.observe(f"{chosen_server.id} {fb['queueSizeAfter']} {fb['serviceTime']} {est_latency} {self.QRIF}")
 
-        self._send_task(task, chosen_server)
+        self.send_task(task, chosen_server)
 
         # Wait for the task to complete
-        yield env.env.process(task.completionEvent)
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
-        yield env.env.timeout(delay)
-        self.onResponseReceived(chosen_server, task)
+        env.env.process(self.onResponseReceived(chosen_server, task))
 
         # In async mode, perform probe maintenance
         if self.mode == self.MODE_ASYNC:
             self._remove_stale_or_worst_probes()
 
-    def _send_task(self, task, server):
+    def send_task(self, task, server):
         """Sends the actual task and updates bookkeeping."""
         self.pendingRequestsMap[server] += 1
         self.taskSentTimeTracker[task] = env.env.now
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
         
-        latency = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
-        env.env.process(DeliverMessageWithDelay(task, latency, server))
+        latency = constants.get_nw_latency()
+        print(f"PrequalClient {self.id} sending task {task.id} to server {server.id} with latency {latency}")
+        messageWithDelay = DeliverMessageWithDelay()
+        env.env.process(messageWithDelay.run(task, latency, server))
 
     def onResponseReceived(self, server, task):
         """Callback when a response is received."""
+        yield task.completionEvent
+        delay = constants.get_nw_latency()  
+        yield env.env.timeout(delay)
+
         self.pendingRequestsMap[server] -= 1
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
 
         latency = env.env.now - self.taskSentTimeTracker[task]
         self.latencyTrackerMonitor.observe(f"{server.id} {latency}")
+        
+        # Write latency data to the task's latencyMonitor if it exists
+        if task.latencyMonitor is not None:
+            task.latencyMonitor.observe(f"{server.id} {latency} {self.id}")
+            
         del self.taskSentTimeTracker[task]

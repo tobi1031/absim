@@ -16,17 +16,10 @@ class C3Client():
                  shadowReadRatio, rateInterval,
                  cubicC, cubicSmax, cubicBeta, hysterisisFactor,
                  demandWeight):
-        print("Client.__init__ id_", id_, "serverCount", len(serverList),
-              "replicaSelectionStrategy", replicaSelectionStrategy,
-              "accessPattern", accessPattern, "replicationFactor", replicationFactor,
-              "backpressure", backpressure, "shadowReadRatio", shadowReadRatio,
-              "rateInterval", rateInterval, "cubicC", cubicC, "cubicSmax", cubicSmax,
-              "cubicBeta", cubicBeta, "hysterisisFactor", hysterisisFactor,
-              "demandWeight", demandWeight)
         self.id = id_
         self.serverList = serverList
         self.accessPattern = accessPattern
-        self.replicationFactor = replicationFactor
+        self.replicationFactor = len(serverList)
         self.REPLICA_SELECTION_STRATEGY = replicaSelectionStrategy
         # Initialize our custom monitors
         from monitor import Monitor
@@ -41,6 +34,14 @@ class C3Client():
         # self.shadowReadRatio = shadowReadRatio
         self.shadowReadRatio = 0
         self.demandWeight = demandWeight
+
+        print("Client.__init__ id_", id_, "serverCount", len(serverList),
+              "replicaSelectionStrategy", replicaSelectionStrategy,
+              "accessPattern", accessPattern, "replicationFactor", replicationFactor,
+              "backpressure", self.backpressure, "shadowReadRatio", self.shadowReadRatio,
+              "rateInterval", rateInterval, "cubicC", cubicC, "cubicSmax", cubicSmax,
+              "cubicBeta", cubicBeta, "hysterisisFactor", hysterisisFactor,
+              "demandWeight", demandWeight)
 
         # Book-keeping and metrics to be recorded follow...
 
@@ -106,6 +107,7 @@ class C3Client():
         return env.env.now/1000.0
 
     def schedule(self, task, replicaSet=None):
+        replicaSet = self.serverList
         replicaToServe = None
         firstReplicaIndex = None
 
@@ -133,9 +135,7 @@ class C3Client():
             self.backpressureSchedulers[replicaSet[0]].enqueue(task, replicaSet)
 
     def sendRequest(self, task, replicaToServe):
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
         print("[Client.sendRequest]", self.id, "sending task", task.id, "to replicaToServe", replicaToServe.id,
               ", network delay", delay, ", issue at time", env.env.now)
         # Immediately send out request
@@ -338,9 +338,8 @@ class ResponseHandler(Process):
         # yield Simulation.hold, self,
         yield task.completionEvent
 
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
+        print("[ResponseHandler] task", task.id, "sent back from", replicaThatServed.id, "to client", client.id, "with network delay", delay)
         yield env.env.timeout(delay)
 
         # OMG request completed. Time for some book-keeping

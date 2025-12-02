@@ -2,6 +2,7 @@ from simpy import Process
 import env
 import random
 import task
+import constants
 from Probe import Probe
 from DeliverMessage import DeliverMessageWithDelay
 from monitor import Monitor
@@ -76,9 +77,7 @@ class ProbingP2CClient:
 
         # --- Step 5: Wait for the response ---
         yield env.env.process(self.task.completionEvent)
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
         yield env.env.timeout(delay)
         print("[Client]", self.id, "task", task.id, "completed at time", env.env.now)
         self._onResponseReceived(chosen_replica, task)
@@ -92,9 +91,7 @@ class ProbingP2CClient:
         # Record pending request count after sending
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
 
-        latency = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        latency = constants.get_nw_latency()
         messageDeliveryProcess = DeliverMessageWithDelay()
         env.env.process(messageDeliveryProcess.run(self, task, latency, server))
         self.pendingRequestsMap[server] += 1

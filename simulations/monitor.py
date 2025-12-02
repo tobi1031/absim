@@ -1,4 +1,3 @@
-import heapq
 from collections import namedtuple
 import env
 
@@ -40,7 +39,6 @@ class Monitor:
             # Assuming there's a global simulation environment with a 'now' method
             # This mimics the behavior of Simulation.Monitor
             try:
-                import factorialExperiment as FE
                 t = env.env.now
             except ImportError:
                 t = 0  # Default time if no simulation environment is available

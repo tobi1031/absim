@@ -76,6 +76,7 @@ class PALBClient:
             base_probe_interval: Base interval for probing.
             min/max_probe_interval: Bounds for dynamic probe interval adjustment.
         """
+        print(f"Creating PALBClient {id_} base_probe_interval={base_probe_interval} min_probe_interval={min_probe_interval} max_probe_interval={max_probe_interval}")
         self.id = id_
         self.servers = servers
         self.demandWeight = demandWeight
@@ -119,9 +120,7 @@ class PALBClient:
         return self.base_probe_interval
 
     def _get_network_latency(self):
-        delay = constants.NW_LATENCY_BASE + \
-            random.normalvariate(constants.NW_LATENCY_MU,
-                                 constants.NW_LATENCY_SIGMA)
+        delay = constants.get_nw_latency()
         return delay
 
     def _send_probe(self, server):
