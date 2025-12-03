@@ -6,6 +6,7 @@ from collections import deque
 from DeliverMessage import DeliverMessageWithDelay
 from Probe import Probe
 from monitor import Monitor
+from distribution_tracker import NormalDistributionTracker
 
 class PrequalClient:
     """
@@ -21,8 +22,8 @@ class PrequalClient:
     MODE_ASYNC = "async"
 
     def __init__(self, id_, servers, demandWeight, mode=MODE_ASYNC,
-                 pool_size=16, probe_timeout=100, probe_interval = 100, 
-                 r_probe=3, r_remove=1, QRIF=0.84):
+                 pool_size=16, probe_timeout=100, probe_interval = 0.5, 
+                 r_probe=3, r_remove=1, QRIF=0.6):
         """
         Initializes the Prequal client.
         
@@ -68,21 +69,52 @@ class PrequalClient:
         self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
         self.tokenMonitor = Monitor(name="TokenMonitor")
         self.edScoreMonitor = Monitor(name="edScoreMonitor")# Will log HCL components
+        
+        # --- Distribution Tracker ---
+        self.queue_size_distribution = NormalDistributionTracker()
 
         # Start async probing loop if in async mode
+        self.signalCount = 0
+        self.keepProbing = True
         if self.mode == self.MODE_ASYNC:
             env.env.process(self._async_probing_loop())
 
+    def signalDone(self, signalCount):
+        self.signalCount += 1
+        if(self.signalCount) == signalCount:
+            self.keepProbing = False
+
+    def get_queue_size_percentile(self, percentile):
+        """
+        Get the queue size value at the specified percentile.
+        
+        Args:
+            percentile (float): Percentile value between 0 and 100
+            
+        Returns:
+            float: The queue size value at the specified percentile
+        """
+        return self.queue_size_distribution.get_percentile(percentile)
+        
+    def get_queue_size_statistics(self):
+        """
+        Get current queue size distribution statistics.
+        
+        Returns:
+            dict: Dictionary containing mean, std_dev, and data count
+        """
+        return self.queue_size_distribution.get_statistics()
+
     def _async_probing_loop(self):
         """Background process that continuously refills the probe pool."""
-        while True:
+        while self.keepProbing:
             # Determine how many probes to send based on r_probe and current pool state
             # Simplified: just send one probe per loop iteration at a fixed rate
             # A more accurate model would tie it to query arrival rate.
 
             server_to_probe = random.sample(self.servers, k=min(self.r_probe, len(self.servers)))
             for s in server_to_probe:
-                print(f"PrequalClient {self.id} Sending async probe to server {s.id}")
+                # print(f"PrequalClient {self.id} Sending async probe to server {s.id}")
                 env.env.process(self._send_async_probe(s))
             yield env.env.timeout(self.probe_interval) # Adjust probing interval as needed
 
@@ -90,8 +122,22 @@ class PrequalClient:
         """Sends an async probe and adds the result to the pool upon receipt."""
         probe = Probe(self, server)
         feedback = yield env.env.process(probe.sendProbe())
+        # print("timestamp", env.env.now, "server", server.id, "get feedback", feedback)
         
-        # Add to pool with current timestamp
+        # Add queueSizeAfter value to the distribution tracker
+        if feedback and 'queueSizeAfter' in feedback:
+            self.queue_size_distribution.add_data_point(feedback['queueSizeAfter'])
+        
+        # Check if there's already a probe for this server in the pool
+        for existing_probe in self.probe_pool:
+            if existing_probe['server'] == server:
+                # Update the existing probe with new feedback and timestamp
+                existing_probe['feedback'] = feedback
+                existing_probe['timestamp'] = env.env.now
+                existing_probe['reuse_count'] = 0
+                return
+        
+        # If no existing probe for this server, add a new one
         self.probe_pool.append({
             'server': server,
             'feedback': feedback,
@@ -108,6 +154,11 @@ class PrequalClient:
         """Helper to send a single sync probe."""
         probe = Probe(self, server)
         feedback = yield env.env.process(probe.sendProbe()) # Returns a generator
+        
+        # Add queueSizeAfter value to the distribution tracker
+        if feedback and 'queueSizeAfter' in feedback:
+            self.queue_size_distribution.add_data_point(feedback['queueSizeAfter'])
+            
         return feedback
 
     def _get_fresh_probes_sync(self):
@@ -139,8 +190,10 @@ class PrequalClient:
         rif_values = [p['feedback']['queueSizeAfter'] for p in probe_list]
         rif_values.sort()
         # Estimate the QRIF quantile
-        idx = min(int(self.QRIF * len(rif_values)), len(rif_values) - 1)
-        rif_threshold = rif_values[idx] if rif_values else 0
+        # idx = min(int(self.QRIF * len(rif_values)), len(rif_values) - 1)
+        # rif_threshold = rif_values[idx] if rif_values else 0
+        rif_threshold = self.get_queue_size_percentile(self.QRIF)
+        # print(f"PrequalClient {self.id} rif_threshold={rif_threshold}")
 
         hot_probes = []
         cold_probes = []
@@ -153,7 +206,6 @@ class PrequalClient:
 
     def schedule(self, task):
         """Main scheduling logic using the Prequal HCL rule."""
-        print(f"PrequalClient {self.id} scheduling task {task.id}")
         # Select candidate probes based on mode
         candidate_probes = []
         if self.mode == self.MODE_SYNC:
@@ -171,18 +223,31 @@ class PrequalClient:
         # Fallback if no probes are available
         # 感觉应该实现fallback是weighted round robin
         if not candidate_probes:
-            print(f"PrequalClient {self.id} no probes available, sending to random server")
+            # print(f"PrequalClient {self.id} no probes available, sending to random server")
             chosen_server = random.choice(self.servers)
             self.send_task(task, chosen_server)
             return
 
         # --- Prequal HCL Rule ---
         hot_probes, cold_probes = self._classify_hot_cold(candidate_probes)
+        # print("rif threshold", self.get_queue_size_percentile(self.QRIF))
+        # for hot_p in hot_probes:
+        #     print("hot server id", hot_p['server'].id, "waitingTime", hot_p['feedback']['waitingTime'],
+        #     "serviceTime", hot_p['feedback']['serviceTime'], "indeed service time", hot_p["server"].serviceTime,
+        #     "queueSizeBefore", hot_p['feedback']['queueSizeBefore'],
+        #     "queueSizeAfter", hot_p['feedback']['queueSizeAfter'])
+        # for cold_p in cold_probes:
+        #     print("cold server id", cold_p['server'].id, "waitingTime", cold_p['feedback']['waitingTime'],
+        #     "serviceTime", cold_p['feedback']['serviceTime'], "indeed service time", cold_p["server"].serviceTime,
+        #     "queueSizeBefore", cold_p['feedback']['queueSizeBefore'],
+        #     "queueSizeAfter", cold_p['feedback']['queueSizeAfter'])
 
         if hot_probes and not cold_probes:
+            # print(self.get_queue_size_statistics())
             # All are hot: choose the one with lowest RIF (queueSizeAfter)
             chosen_probe = min(hot_probes, key=lambda p: p['feedback']['queueSizeAfter'])
         elif cold_probes:
+            # print("using cold probes")
             # There are cold ones: choose the one with lowest estimated latency
             # Estimated latency = waitingTime + serviceTime
             chosen_probe = min(cold_probes, key=lambda p: p['feedback']['waitingTime'] + p['feedback']['serviceTime'])
@@ -190,6 +255,7 @@ class PrequalClient:
             chosen_probe = random.choice(candidate_probes)
 
         chosen_server = chosen_probe['server']
+        # print(f"{self.id} sending to {chosen_server.id}")
         # Log the decision metrics for edScoreMonitor
         fb = chosen_probe['feedback']
         est_latency = fb['waitingTime'] + fb['serviceTime']
@@ -211,14 +277,13 @@ class PrequalClient:
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
         
         latency = constants.get_nw_latency()
-        print(f"PrequalClient {self.id} sending task {task.id} to server {server.id} with latency {latency}")
         messageWithDelay = DeliverMessageWithDelay()
         env.env.process(messageWithDelay.run(task, latency, server))
 
     def onResponseReceived(self, server, task):
         """Callback when a response is received."""
         yield task.completionEvent
-        delay = constants.get_nw_latency()  
+        delay: float = constants.get_nw_latency()  
         yield env.env.timeout(delay)
 
         self.pendingRequestsMap[server] -= 1

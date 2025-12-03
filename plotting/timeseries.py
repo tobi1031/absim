@@ -90,6 +90,7 @@ def main():
     log_dir = "../" + sys.argv[1]
 
     # --- 1. 处理 Latency 文件 ---
+    print(f"processing {prefix}_Latency")
     latency_file = os.path.join(log_dir, f"{prefix}_Latency")
     latency = load_and_filter(latency_file, ["ServerId", "Timestamp", "Latency", "ClientId"], "Timestamp")
     if latency.empty:
@@ -124,41 +125,46 @@ def main():
 
     # --- 3. 生成图表 ---
     # Latency for Client1
+    print(f"processing {latency_file}")
     if not latency.empty:
         client1_latency = latency[latency['ClientId'] == 'Client1']
-        plot_facet_scatter(client1_latency, 'Timestamp', 'Latency', 'ServerId', f'{prefix} Latency', f'{prefix}_latency.pdf', ylim=(0, 200))
+        plot_facet_scatter(client1_latency, 'Timestamp', 'Latency', 'ServerId', f'{prefix} Latency', os.path.join(log_dir, f'{prefix}_latency.pdf'), ylim=(0, 200))
     else:
         print(f"Error: No data read from {latency_file}")
 
     # Active Requests
+    print(f"processing {act_mon_file}")
     if not act_mon.empty:
         print(act_mon)
-        plot_facet_line(act_mon, 'Timestamp', 'ActiveRequests', 'ServerId', f'{prefix} Act', f'{prefix}_act.mon.pdf')
+        plot_facet_line(act_mon, 'Timestamp', 'ActiveRequests', 'ServerId', f'{prefix} Act', f'{log_dir}_{prefix}_act.mon.pdf')
     else:
         print(f"Error: No data read from {act_mon_file}")
 
     # Waiting Requests
+    print(f"processing {wait_mon_file}")
     if not wait_mon.empty:
-        plot_facet_line(wait_mon, 'Timestamp', 'WaitingRequests', 'ServerId', f'{prefix} Wait', f'{prefix}_wait.mon.pdf')
+        plot_facet_line(wait_mon, 'Timestamp', 'WaitingRequests', 'ServerId', f'{prefix} Wait', f'{log_dir}_{prefix}_wait.mon.pdf')
     else:
         print(f"Error: No data read from {wait_mon_file}")
 
     # Pending Requests for Client1
+    print(f"processing {pending_requests_file}")
     if not pending_requests.empty:
         client1_pending = pending_requests[pending_requests['ClientId'] == 'Client1']
         # Note: R script uses facet_grid(ServerId ~ ClientId), but since we filter by Client1, it's effectively just by ServerId.
-        plot_facet_scatter(client1_pending, 'Timestamp', 'PendingRequests', 'ServerId', f'{prefix} Pending', f'{prefix}_pending.requests.pdf')
+        plot_facet_scatter(client1_pending, 'Timestamp', 'PendingRequests', 'ServerId', f'{prefix} Pending', f'{log_dir}_{prefix}_pending.requests.pdf')
     else:
         print(f"Error: No data read from {pending_requests_file}")
     
     # Latency Samples
+    print(f"processing {latency_samples_file}")
     if not latency_samples.empty:
-        plot_facet_scatter(latency_samples, 'Timestamp', 'LatencySample', 'ServerId', f'{prefix} Latency Samples', f'{prefix}_latency.samples.pdf', hue='ClientId')
+        plot_facet_scatter(latency_samples, 'Timestamp', 'LatencySample', 'ServerId', f'{prefix} Latency Samples', f'{log_dir}_{prefix}_latency.samples.pdf', hue='ClientId')
     else:
         print(f"Error: No data read from {latency_samples_file}")
 
     # Server Side Rate (Histogram of Timestamp)
-    plot_histogram(server_rr, 'Timestamp', 'ServerId', f'{prefix} ServerSideRate', f'{prefix}_ServerSideRate.pdf', binwidth=20)
+    plot_histogram(server_rr, 'Timestamp', 'ServerId', f'{prefix} ServerSideRate', f'{log_dir}_{prefix}_ServerSideRate.pdf', binwidth=20)
 
 if __name__ == "__main__":
     main()

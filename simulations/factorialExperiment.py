@@ -9,6 +9,7 @@ import sys
 import muUpdater
 from monitor import Monitor
 import env
+import time
 from client_types import create_client
 
 # global state
@@ -20,36 +21,6 @@ def printMonitorTimeSeriesToFile(fileDesc, prefix, monitor):
     for entry in monitor:
         fileDesc.write("%s %s %s\n" % (prefix, entry[0], entry[1]))
 
-
-# class WorkloadUpdater(Simulation.Process):
-#     def __init__(self, workload, value, clients, servers):
-#         self.workload = workload
-#         self.value = value
-#         self.clients = clients
-#         self.servers = servers
-#         Simulation.Process.__init__(self, name='WorkloadUpdater')
-
-#     def run(self):
-#         # while(1):
-#             yield Simulation.hold, self,
-#             # self.workload.model_param = random.uniform(self.value,
-#                                                        # self.value * 40)
-#             # old = self.workload.model_param
-#             # self.workload.model_param = self.value
-#             # self.workload.clientList = self.clients
-#             # self.workload.total = \
-#             #     sum(client.demandWeight for client in self.clients)
-#             # yield Simulation.hold, self, 1000
-#             # self.workload.model_param = old
-#             self.servers[0].serviceTime = 1000
-
-
-class ClientAdder(Process):
-    def __init__(self,):
-        Simulation.Process.__init__(self, name='ClientAdder')
-
-    def run(self, clientToAdd):
-        yield Simulation.hold, self,
 
 
 def runExperiment(args):
@@ -71,6 +42,7 @@ def runExperiment(args):
     assert args.expScenario != ""
 
     serviceRatePerServer = []
+    print(f"creating {args.numServers} servers with resource capacity {args.serverConcurrency} and service time {args.serviceTime} service model {args.serviceTimeModel}")
     if (args.expScenario == "base"):
         # Start the servers
         for i in range(args.numServers):
@@ -178,6 +150,7 @@ def runExperiment(args):
     assert sum(clientWeights) <= args.numClients
 
     # Start the clients
+    print(f"creating {args.numClients} clients of type {args.clientTypes}")
     for i in range(args.numClients):
         # Cycle through client types if there are fewer types than clients
         c = create_client(args.clientTypes,
@@ -193,11 +166,11 @@ def runExperiment(args):
                           cubicSmax=args.cubicSmax,
                           cubicBeta=args.cubicBeta,
                           hysterisisFactor=args.hysterisisFactor,
+                          probeInterval=args.probeInterval,
                           demandWeight=clientWeights[i])
         clients.append(c)
 
     # Start workload generators (analogous to YCSB)
-    # latencyMonitor = Simulation.Monitor(name="Latency")
     latencyMonitor = Monitor(name="Latency")
 
     # This is where we set the inter-arrival times based on
@@ -215,13 +188,15 @@ def runExperiment(args):
              1/float(args.serviceTime))
         interArrivalTime = 1/float(arrivalRate)
 
+    print(f"creating {args.numWorkload} workloads with interArrivalTime {interArrivalTime} model {args.workloadModel} model_param {interArrivalTime * args.numWorkload} numreqeust {args.numRequests}")
     for i in range(args.numWorkload):
         w = workload.Workload(i, 
                               latencyMonitor,
                               clients,
                               args.workloadModel,
                               interArrivalTime * args.numWorkload,
-                              args.numRequests/args.numWorkload)
+                              args.numRequests/args.numWorkload,
+                              args.numWorkload)
         # Simulation.activate(w, w.run(),
                             # at=0.0),
         env.env.process(w.run())
@@ -229,35 +204,42 @@ def runExperiment(args):
 
     # Begin simulation
     # Simulation.simulate(until=args.simulationDuration)
+    start_time = time.time()
+    print("utilization", args.utilization, "arrivalRate", arrivalRate, "interArrivalTime", interArrivalTime, "service rate", 1/float(args.serviceTime))
     print(f"Starting simulation with duration: {args.simulationDuration}")
     env.env.run(until=args.simulationDuration)
-    print(f"Simulation completed at time: ", env.env.now)
-
+    end_time = time.time()
+    print(f"Simulation completed at env-time:", env.env.now, ", event left:", len(env.env._queue), ", real time passed:", end_time - start_time, "seconds")
+    left_requests = []
+    for w in workloadGens:
+        left_requests.append(w.numRequests)
+        # print("workload ", w.id, "left", w.numRequests, "left")
+    print("left requests", left_requests)
     #
     # Print a bunch of timeseries
     #
+    namingPrefix = args.expPrefix +"_"+ str(args.probeInterval)
     pendingRequestsFD = open("../%s/%s_PendingRequests" %
                              (args.logFolder,
-                              args.expPrefix), 'w')
+                              namingPrefix), 'w')
     waitMonFD = open("../%s/%s_WaitMon" % (args.logFolder,
-                                           args.expPrefix), 'w')
+                                           namingPrefix), 'w')
     actMonFD = open("../%s/%s_ActMon" % (args.logFolder,
-                                         args.expPrefix), 'w')
+                                         namingPrefix), 'w')
     latencyFD = open("../%s/%s_Latency" % (args.logFolder,
-                                           args.expPrefix), 'w')
+                                           namingPrefix), 'w')
     latencyTrackerFD = open("../%s/%s_LatencyTracker" %
-                            (args.logFolder, args.expPrefix), 'w')
+                            (args.logFolder, namingPrefix), 'w')
     rateFD = open("../%s/%s_Rate" % (args.logFolder,
-                                     args.expPrefix), 'w')
+                                     namingPrefix), 'w')
     tokenFD = open("../%s/%s_Tokens" % (args.logFolder,
-                                        args.expPrefix), 'w')
+                                        namingPrefix), 'w')
     receiveRateFD = open("../%s/%s_ReceiveRate" % (args.logFolder,
-                                                   args.expPrefix), 'w')
+                                                   namingPrefix), 'w')
     edScoreFD = open("../%s/%s_EdScore" % (args.logFolder,
-                                           args.expPrefix), 'w')
+                                           namingPrefix), 'w')
     serverRRFD = open("../%s/%s_serverRR" % (args.logFolder,
-                                             args.expPrefix), 'w')
-    # TODO 下面所有的monitor和上面的latencyMonitor都需要重构
+                                             namingPrefix), 'w')
     for clientNode in clients:
         # client_id timestamp server_id pending_request_count
         printMonitorTimeSeriesToFile(pendingRequestsFD,
@@ -282,12 +264,12 @@ def runExperiment(args):
                                      clientNode.id,
                                      clientNode.edScoreMonitor)
     for serv in servers:
-        print(f"Server {serv.id} waitMon length: {len(serv.waitMon)}")
-        print(f"Server {serv.id} actMon length: {len(serv.actMon)}")
-        if len(serv.waitMon) > 0:
-            print(f"Server {serv.id} first few waitMon entries: {list(serv.waitMon)[:3]}")
-        if len(serv.actMon) > 0:
-            print(f"Server {serv.id} first few actMon entries: {list(serv.actMon)[:3]}")
+        print("--------------server", serv.id, "--------------------")
+        print(f"waitMon length: {len(serv.waitMon)} actMon length: {len(serv.actMon)}")
+        # if len(serv.waitMon) > 0:
+        #     print(f"Server {serv.id} first few waitMon entries: {list(serv.waitMon)[:3]}")
+        # if len(serv.actMon) > 0:
+        #     print(f"Server {serv.id} first few actMon entries: {list(serv.actMon)[:3]}")
         printMonitorTimeSeriesToFile(waitMonFD,
                                      serv.id,
                                      serv.waitMon)  # Changed from serv.queueResource.waitMon
@@ -297,19 +279,15 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(serverRRFD,
                                      serv.id,
                                      serv.serverRRMonitor)
-        print( "------- Server:%s %s ------" % (serv.id, "WaitMon"))
-        print( "Mean:", serv.waitMon.mean())       # Changed from serv.queueResource.waitMon.mean()
-
-        print( "------- Server:%s %s ------" % (serv.id, "ActMon"))
-        print( "Mean:", serv.actMon.mean())        # Changed from serv.queueResource.actMon.mean()
+        print( "Waiting Mean:", serv.waitMon.mean(), "Action Mean:", serv.actMon.mean())       # Changed from serv.queueResource.waitMon.mean()
 
     print( "------- Latency ------")
     if (latencyMonitor.__len__() > 0):
         print( "Mean Latency:",\
           sum([float(entry[1].split()[0]) for entry in latencyMonitor])/float(latencyMonitor.__len__()))
 
-    printMonitorTimeSeriesToFile(latencyFD, "0",
-                                 latencyMonitor)
+    # printMonitorTimeSeriesToFile(latencyFD, "0",
+    #                              latencyMonitor)
     # assert args.numRequests == latencyMonitor.__len__()
 
 
@@ -386,6 +364,8 @@ if __name__ == '__main__':
                         type=str, default="C3")
     parser.add_argument('--probeCostFraction',
                         type=float, default=0.1)
+    parser.add_argument('--probeInterval',
+                        type=float, default=0.5)
 
     args = parser.parse_args()
 

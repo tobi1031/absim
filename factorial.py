@@ -7,47 +7,52 @@ import sys
 # uniqId = sys.argv[1]
 
 # simulation duration and numrequest
-numClients = [2]
-numServers = [2]
-numWorkload = [10]
-simulationDuration = [100]
+requestPerClientOnAverage = 400
+numClients = [20]
+numServers = [12]
+numWorkload = [50]
+simulationDuration = [ requestPerClientOnAverage * numClients[0]]
 seed = [int(time.time())]
-numRequests = [30]
+numRequests = [requestPerClientOnAverage * numClients[0]]
 # clientTypes = ["C3"]
 # clientTypes = ["Pod2"]
 # clientTypes = ["L2"]
 clientTypes = ["Prequal"]
 # clientTypes = ["PALB"]
 logFolder = clientTypes[0]
+# utilization = [0.4, 0.45]
+utilization = [0.75]
+workloadModel = ["poisson"] # 生成task的速率，支持泊松分布和常量分布。分布的具体参数要参考utilization
 
 # server configuration
 serverConcurrency = [4] # 实际上就是resource capacity，可以模拟并发线程数
 serviceTime = [4] # service time表示server model的参数。例如在指数分布中，service time表示指数分布的lambda
 serviceTimeModel = ["random.expovariate"]
-probeCostFraction = [0.1]
+probeCostFraction = [0.05]
+# probeInterval = [5]
+# probeInterval = [1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 12.0, 15.0, 17.0, 20.0, 22.0]
+probeInterval = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+                     11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
+                      25.0, 30.0, 40.0, 50]
+# probeInterval = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0]
 replicationFactor = [1] # 这个已经没有用了，已经在代码中设置为len(serverList)
     # expScenario是server的异构设置
     # base：所有server的service time都相同
     # multipleServiceTimeServers：所有server的service time都不同，从低到高排列
     # heterogenousStaticServiceTimeScenario：分成两类，slow server和fast server。但是最终最终分布不变
     # timeVaryingServiceTimeServers：每个server的service time在经过intervalParam之后会改变
-    # 50%的概率不变，50%的概率service time乘上 1 / （1 + timeVaryingDrift）
+    # 50%的概率不变，50%的概率service time乘上 1 / （1 + timeVaryingDrift）===
     # 例如intervalParam = 10，timeVaryingDrift = 5，那么每个server的service time在第10个时间间隔之后会有50%的改变变为原来的1/6
-expScenario = ["base"]
+expScenario = ["timeVaryingServiceTimeServers"]
 slowServerFraction = [0]
 slowServerSlowness = [0]
 # slowServerFraction = [0.3, 0.5, 0.7]
 # slowServerSlowness = [0.8, 0.5, 0.3]
-# intervalParam = [0]
 # timeVaryingDrift = [0]
 # intervalParam = [10, 50, 100, 200, 300, 500]
 intervalParam = [10]
-timeVaryingDrift = [5]
-
-# workload configuration
-# utilization = [0.4, 0.45]
-utilization = [0.99]
-workloadModel = ["poisson"] # 生成task的速率，支持泊松分布和常量分布。分布的具体参数要参考utilization
+timeVaryingDrift = [-0.5]
+# service rate 乘上(1+timeVaryingDrift)，因此service time除以(1+timeVaryingDrift)
 
 # client configuration
 demandSkew = [0.0] # heavy client的总流量占比
@@ -115,6 +120,7 @@ LIST = [numClients,
         timeVaryingDrift,
         clientTypes,  # Add clientTypes to the list
         probeCostFraction,
+        probeInterval,
         ]
 PARAM_COMBINATIONS = list(itertools.product(*LIST))
 
@@ -136,13 +142,15 @@ for combination in PARAM_COMBINATIONS:
             demandSkew, highDemandFraction, \
             slowServerFraction, \
             slowServerSlowness, intervalParam, \
-            timeVaryingDrift, clientTypes, probeCostFraction = combination  # Add clientTypes
+            timeVaryingDrift, clientTypes, probeCostFraction, probeInterval = combination  # Add clientTypes
 
         os.chdir(basePath + "/simulations") # 改变工作目录到指定路径
         backpressure = ""
 
         if (selectionStrategy == "expDelay"):
-            backpressure = "--backpressure"
+            # backpressure = "--backpressure"
+            backpressure = ""
+
 
         cmd = ("python3 factorialExperiment.py "
                "--numClients %s "
@@ -178,6 +186,7 @@ for combination in PARAM_COMBINATIONS:
                "--timeVaryingDrift %s "
                "--clientTypes %s "
                "--probeCostFraction %s "
+               "--probeInterval %s "
                "--logFolder %s %s") % (
                    numClients,
                    numServers,
@@ -212,43 +221,46 @@ for combination in PARAM_COMBINATIONS:
                    timeVaryingDrift,
                    clientTypes,
                    probeCostFraction,
+                   probeInterval,
                    logFolder,
                    backpressure)
+        # print(cmd)
         proc = subprocess.Popen(cmd.split(),
                                 stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
         out, err = proc.communicate()
-
+        print(out.decode('utf-8'))
+        print(err.decode('utf-8'))  # Decode bytes to string
+        
         if (proc.returncode != 0):
-            print(out.decode('utf-8'))
-            print(err.decode('utf-8'))  # Decode bytes to string
             print(' '.join(map(lambda x: str(x), combination)) + " ERROR")
         else:
-            print(out.decode('utf-8'))
+            # print("start drawing...")
             os.chdir(basePath + "/plotting")
-            # cmd = "python3 factorialResults.py %s %s"\
-            #     % (selectionStrategy, logFolder)
-            cmd = "python3 timeseries.py %s %s"\
-                % (logFolder, selectionStrategy)
-            proc = subprocess.Popen(cmd.split(),
-                                    stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE)
-            out, err = proc.communicate()
-            if (proc.returncode != 0):
-                print(out.decode('utf-8'))  # Decode bytes to string
-                print(err.decode('utf-8'))  # Decode bytes to string
-            else:
-                print(out.decode('utf-8'))
-                for line in out.decode('utf-8').split("\n"):  # Decode bytes to string
-                    if (selectionStrategy in line):
-                        parts = line.split()
-                        for i in range(len(parts)):
-                            parts[i] = parts[i][1:-1]
-                        print(' '.join(map(lambda x: str(x), combination))\
-                            + " " + ' '.join(parts))
-                        sys.stdout.flush()
+            # # cmd = "python3 factorialResults.py %s %s"\
+            # #     % (selectionStrategy, logFolder)
+            # cmd = "python3 timeseries.py %s %s"\
+            #     % (logFolder, selectionStrategy)
+            # proc = subprocess.Popen(cmd.split(),
+            #                         stdin=subprocess.PIPE,
+            #                         stdout=subprocess.PIPE,
+            #                         stderr=subprocess.PIPE)
+            # out, err = proc.communicate()
+            # if (proc.returncode != 0):
+            #     print(out.decode('utf-8'))  # Decode bytes to string
+            #     print(err.decode('utf-8'))  # Decode bytes to string
+            # else:
+            #     print(out.decode('utf-8'))
+            #     for line in out.decode('utf-8').split("\n"):  # Decode bytes to string
+            #         if (selectionStrategy in line):
+            #             parts = line.split()
+            #             for i in range(len(parts)):
+            #                 parts[i] = parts[i][1:-1]
+            #             print(' '.join(map(lambda x: str(x), combination))\
+            #                 + " " + ' '.join(parts))
+            #             sys.stdout.flush()
+            # print("drawing done.")
 
 
         os.chdir(basePath)

@@ -7,16 +7,17 @@ import env
 class Workload(Process):
 
     def __init__(self, id_, latencyMonitor, clientList,
-                 model, model_param, numRequests):
-        print("Workload init. id", id_, "latencyMonitor", latencyMonitor, "client count", len(clientList),
-             "model", model, "model_param", model_param,
-              "numRequests", numRequests)
+                 model, model_param, numRequests, signalCount):
+        # print("Workload init. id", id_, "latencyMonitor", latencyMonitor, "client count", len(clientList),
+        #      "model", model, "model_param", model_param,
+        #       "numRequests", numRequests)
         self.id = id_
         self.latencyMonitor = latencyMonitor
         self.clientList = clientList
         self.model = model
         self.model_param = model_param
-        self.numRequests = numRequests
+        self.numRequests = int(numRequests + 1)
+        self.signalCount = signalCount
         self.total = sum(client.demandWeight for client in self.clientList)
         # Simulation.Process.__init__(self, name='Workload' + str(id_))
 
@@ -26,7 +27,7 @@ class Workload(Process):
 
         taskCounter = 0
 
-        while(self.numRequests != 0):
+        while(self.numRequests > 0):
             # naming task by workload_id+taskCounter
             taskToSchedule = task.Task(id_ = "Task" + str(self.id) + "." + str(taskCounter) ,
                                        latencyMonitor = self.latencyMonitor, isProbe = False)
@@ -34,21 +35,26 @@ class Workload(Process):
 
             # Push out a task...
             clientNode = self.weightedChoice()
-            print("[Workload] id", self.id, "producing task", taskToSchedule.id, "at", env.env.now, "on client", clientNode.id, "numRequests", self.numRequests)
+            # print("[Workload] id", self.id, "producing task", taskToSchedule.id, "at", env.env.now, "on client", clientNode.id, "numRequests", self.numRequests)
 
             # print("[Workload.run] id_", self.id, "producing task", taskToSchedule.id, " at", env.env.now, "on client", clientNode.id, "numRequests", self.numRequests)
             clientNode.schedule(taskToSchedule)
 
             # Simulate client delay
             if (self.model == "poisson"):
-                # print("[Workload.run] id_", self.id, "producing task at", env.env.now, "with poisson delay", numpy.random.poisson(self.model_param))
-                yield env.env.timeout(numpy.random.poisson(self.model_param))
+                delay = numpy.random.poisson(self.model_param)
+                # print("[Workload.run] id_", self.id, "producing task at", env.env.now, "with poisson delay", delay)
+                
+                yield env.env.timeout(delay)
             # If model is gaussian, add gaussian delay
             # If model is constant, add fixed delay
             if (self.model == "constant"):
                 yield env.env.timeout(self.model_param)
 
             self.numRequests -= 1
+        
+        for clientNode in self.clientList:
+            clientNode.signalDone(self.signalCount)
 
     def weightedChoice(self):
         r = random.uniform(0, self.total)

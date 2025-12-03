@@ -13,7 +13,7 @@ import env
 def create_client(client_type, id_, serverList, replicaSelectionStrategy,
                   accessPattern, replicationFactor, backpressure,
                   shadowReadRatio, rateInterval,
-                  cubicC, cubicSmax, cubicBeta, hysterisisFactor,
+                  cubicC, cubicSmax, cubicBeta, hysterisisFactor, probeInterval,
                   demandWeight):
     """
     Factory function to create clients of different types.
@@ -45,7 +45,7 @@ def create_client(client_type, id_, serverList, replicaSelectionStrategy,
     elif client_type == "L2":
         return L2Client(id_, serverList, demandWeight)
     elif client_type == "Prequal":
-        return PrequalClient(id_, serverList, demandWeight)
+        return PrequalClient(id_=id_, servers=serverList, probe_interval=probeInterval, demandWeight=demandWeight)
     elif client_type == "PALB":
         return PALBClient(id_, serverList, demandWeight)
     else:
