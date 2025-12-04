@@ -31,9 +31,11 @@ class Probe:
         yield probe_task.completionEvent
         receive_delay = constants.get_nw_latency()  
         yield env.env.timeout(receive_delay)
+        nw_delay = send_delay + receive_delay
 
         # analyze response
         metric = probe_task.completionEvent.value
+        metric["nwDelay"] = nw_delay
         return metric
 # metric structure: 
 # {"queueSizeBefore": int, "queueSizeAfter": int, "waitingTime": float, "serviceTime": float}

@@ -1,11 +1,10 @@
-import simpy
 import random
+from typing import ByteString
 import numpy as np
 import constants
 import env
-import task
-from collections import deque
-
+import math
+from Probe import Probe
 # Assuming these modules exist in your simulation framework
 from DeliverMessage import DeliverMessageWithDelay
 from monitor import Monitor
@@ -33,7 +32,7 @@ class LinearModelRLS:
         self.num_features = num_features
         # Weights: [w0 (bias), w1, w2]
         self.w = np.zeros(num_features + 1)
-        # Inverse correlation matrix P
+        # Inverse correlation matrix P, numpy eye return a 2-D array with ones on the diagonal and zeros elsewhere.
         self.P = np.eye(num_features + 1) / delta
         self.lambda_ = lambda_
 
@@ -47,7 +46,7 @@ class LinearModelRLS:
         x = np.array([1.0, x1, x2])
         # Prediction error
         e = y - np.dot(self.w, x)
-        # Gain vector
+        # Gain vector, @ represents matrix multiplication
         Px = self.P @ x
         gain = Px / (self.lambda_ + x @ Px)
         # Update weights
@@ -66,7 +65,8 @@ class PALBClient:
     """
 
     def __init__(self, id_, servers, demandWeight,
-                 base_probe_interval=500, min_probe_interval=100, max_probe_interval=2000):
+                 base_probe_interval=5, min_probe_interval=2, max_probe_interval=10,
+                 concurrency=4):
         """
         Initializes the PALB client.
         
@@ -77,18 +77,22 @@ class PALBClient:
             min/max_probe_interval: Bounds for dynamic probe interval adjustment.
         """
         print(f"Creating PALBClient {id_} base_probe_interval={base_probe_interval} min_probe_interval={min_probe_interval} max_probe_interval={max_probe_interval}")
-        self.id = id_
+        self.id = "PALB" + id_
         self.servers = servers
         self.demandWeight = demandWeight
+        self.concurrency = concurrency
 
         self.base_probe_interval = base_probe_interval
         self.min_probe_interval = min_probe_interval
         self.max_probe_interval = max_probe_interval
+        self.m = 3
+        self.D = 1.4
+        self.gamma = 0.9
+        self.scale_factor = 6.5
         
         # Core state tracking
         self.pendingRequestsMap = {s: 0 for s in servers}
         self.taskSentTimeTracker = {}
-        self.id = random.randint(1000, 9999)
         self.taskCounter = 0
 
         # --- PALB Specific State ---
@@ -96,6 +100,7 @@ class PALBClient:
         self.prediction_models = {s: LinearModelRLS() for s in servers}
         # Store the latest probe feedback for quick decision-making
         self.latest_probe_feedback = {s: None for s in servers}
+        self.intervalTracker = {s: base_probe_interval for s in servers}
 
         # --- Monitors ---
         self.pendingRequestsMonitor = Monitor(name="PendingRequests")
@@ -105,9 +110,18 @@ class PALBClient:
         self.rateMonitor = Monitor(name="AlphaMonitor")
         self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
         self.tokenMonitor = Monitor(name="TokenMonitor")
+        self.modelMonitor = Monitor(name="ModelMonitor")
 
         # Start the asynchronous probing loop
-        env.env.process(self._async_probing_loop())
+        self.signalCount = 0
+        self.keepProbing = True
+        for server in self.servers:
+            env.env.process(self._async_probing_loop(server))
+
+    def signalDone(self, signalCount):
+        self.signalCount += 1
+        if(self.signalCount) == signalCount:
+            self.keepProbing = False
 
     def _dynamic_probe_interval(self, server):
         """
@@ -115,53 +129,34 @@ class PALBClient:
         Probes faster if the model is uncertain or the server is critical.
         For now, we use a fixed interval, but this can be enhanced.
         """
-        # Placeholder for a more sophisticated formula.
-        # Example idea: Increase frequency if prediction error is high.
-        return self.base_probe_interval
+        # scale utilization to [0, 5]
+        inner_value = self.latest_probe_feedback[server]['utilization'] * self.scale_factor - math.pow(self.D / self.gamma, 1.0 / 3)
+        if inner_value < 0:
+            inner_value = 0.1
+        calculated_internal = self.m + self.gamma * math.pow(inner_value, 3)
 
-    def _get_network_latency(self):
-        delay = constants.get_nw_latency()
-        return delay
+        new_interval =  min(calculated_internal, self.max_probe_interval)
+        new_interval = max(self.min_probe_interval, new_interval)
+        
+        self.intervalTracker[server] = new_interval
+
+        print("client", self.id, "server", server.id, "new_interval", new_interval,
+              "utilization", self.latest_probe_feedback[server]['utilization'],
+              "scaled utilization", self.latest_probe_feedback[server]['utilization'] * self.scale_factor,
+              "inner_value", inner_value,
+              "calculated_internal", calculated_internal)
 
     def _send_probe(self, server):
         """Sends a single probe to a server and updates the model upon response."""
-        self.taskCounter += 1
-        probe_task = task.Task(
-            id_=f"Probe.{self.id}.{self.taskCounter}",
-            latencyMonitor=None,
-            isProbe=True
-        )
-        response_store = simpy.Store(env.env)
-        send_latency = self._get_network_latency()
-        
-        messageDeliveryProcess = DeliverMessageWithDelay()
-        env.env.process(
-            messageDeliveryProcess.run(probe_task, send_latency, server)
-        )
-        
+        probe = Probe(self, server)
         # Wait for the server's structured feedback
-        feedback = yield response_store.get()
-        recv_time = env.env.now
+        feedback = yield env.env.process(probe.sendProbe())
         
-        # Calculate ground truth: total round-trip latency from client's perspective
-        # The probe was sent at (recv_time - send_latency - processing_time - recv_latency)
-        # But we don't know recv_latency. We approximate total latency as:
-        # observed_total_latency ≈ send_latency + feedback['waitingTime'] + feedback['serviceTime'] + recv_latency
-        # Since send_latency and recv_latency are i.i.d., we can use:
-        # E[observed_total_latency] = 2 * E[network_latency] + waitingTime + serviceTime
-        # For simplicity in the model, we will use the direct measurement:
-        # total_latency = (recv_time - send_time). But we didn't track send_time per probe.
-        # Let's adjust: we'll track it.
-        send_time = recv_time - send_latency - feedback['waitingTime'] - feedback['serviceTime'] - self._get_network_latency()
-        # This is messy. A cleaner way is to have the probe task record its send time.
-        # Given framework constraints, let's assume the feedback includes an accurate 'totalLatency'.
-        # If not, we must calculate it properly. For this implementation, we assume:
-        # The true client-observed latency for the probe is:
-        # probe_latency = send_latency + feedback['waitingTime'] + feedback['serviceTime'] + recv_latency
-        # We don't control recv_latency, so we estimate total network delay as 2 * send_latency (assuming symmetry).
-        estimated_network_delay = 2 * send_latency
-        estimated_service_delay = feedback['serviceTime']
-        ground_truth_latency = estimated_network_delay + feedback['waitingTime'] + feedback['serviceTime']
+        estimated_network_delay = feedback['nwDelay']       # network是独立的，包含了往返延迟
+        # service_delay是模拟计算，不是实际的
+        estimated_service_delay = feedback["serviceTime"] * (feedback["queueSizeBefore"] ** 1) / self.concurrency
+        print(server, "feedback", feedback)
+        ground_truth_latency = estimated_network_delay + feedback['serviceTime'] + feedback['waitingTime']
 
         # --- Update the predictive model ---
         model = self.prediction_models[server]
@@ -171,18 +166,22 @@ class PALBClient:
         self.latest_probe_feedback[server] = {
             'network_delay': estimated_network_delay,
             'service_time': estimated_service_delay,
+            'utilization': feedback['utilization'],
             'feedback_raw': feedback
         }
 
-    def _async_probing_loop(self):
+        # update probe interval based on latest feedback
+        self._dynamic_probe_interval(server)
+
+    def _async_probing_loop(self, server):
         """Background process that probes each server at a (potentially) dynamic rate."""
-        while True:
-            for server in self.servers:
-                env.env.process(self._send_probe(server))
+        while self.keepProbing:
+            print(f"Probing {server.id} at interval {self.intervalTracker[server]}")
+            env.env.process(self._send_probe(server))
                 # Wait before probing the next server (or the same one again in next cycle)
-                yield env.env.timeout(10)
+                # yield env.env.timeout(10)
             # Wait for a full cycle before starting the next
-            yield env.env.timeout(self.base_probe_interval)
+            yield env.env.timeout(self.intervalTracker[server])
 
     def schedule(self, task):
         """Main scheduling logic: choose the server with the lowest predicted latency."""
@@ -209,15 +208,15 @@ class PALBClient:
             self.edScoreMonitor.observe(f"{best_server.id} {fb['queueSizeAfter']} {fb['serviceTime']} {best_predicted_latency} {self.pendingRequestsMap[best_server]}")
 
         # fall back to random
+        best_server = None
         if best_server is None:
-            best_server = random.choice(replicaSet)
+            best_server = random.choice(self.servers)
 
         self._send_task(task, best_server)
 
         # wait for response
-        yield env.env.process(task.completionEvent)
-        network_delay = self._get_network_latency()
-        yield env.env.timeout(network_delay)
+        env.env.process(self.onResponseReceived(best_server, task))
+
         self.onResponseReceived(best_server, task)
 
     def _send_task(self, task, server):
@@ -226,14 +225,32 @@ class PALBClient:
         self.taskSentTimeTracker[task] = env.env.now
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
         
-        latency = self._get_network_latency()
-        env.env.process(DeliverMessageWithDelay(self, task, latency, server))
+        latency = constants.get_nw_latency()
+        messageDeliver = DeliverMessageWithDelay()
+        env.env.process(messageDeliver.run(task, latency, server))
 
     def onResponseReceived(self, server, task):
+        yield task.completionEvent
+        feedback = task.completionEvent.value
+        network_delay = constants.get_nw_latency()
+        yield env.env.timeout(network_delay)
         """Callback when a response is received."""
         self.pendingRequestsMap[server] -= 1
         self.pendingRequestsMonitor.observe(f"{server.id} {self.pendingRequestsMap[server]}")
 
-        latency = env.env.now - self.taskSentTimeTracker[task]
-        self.latencyTrackerMonitor.observe(f"{server.id} {latency}")
+        response_latency = env.env.now - self.taskSentTimeTracker[task]
+        total_network_delay = response_latency - feedback['serviceTime'] - feedback['waitingTime']
+
+        model = self.prediction_models[server]
+        score = model.predict(total_network_delay, feedback['serviceTime'])
+        # print("score", score, "real latency", response_latency, 
+        #         "model params", model.w, 
+        #         "total network delay", total_network_delay,
+        #         "service time", feedback['serviceTime'],
+        #         "waiting time", feedback['waitingTime'],
+        #         "queueSizeAfter * serviceTime", (feedback['queueSizeAfter'] if feedback['queueSizeAfter'] > 0 else 1) * feedback['serviceTime'])
+        self.modelMonitor.observe(f"{score} {response_latency}")
+
+
+        self.latencyTrackerMonitor.observe(f"{server.id} {response_latency}")
         del self.taskSentTimeTracker[task]

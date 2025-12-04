@@ -98,6 +98,13 @@ class C3Client():
                 ds = DynamicSnitch(self, 100)
                 env.env.process(ds.run())
 
+        self.signalCount = 0
+        self.keepProbing = True
+
+    def signalDone(self, signalCount):
+        self.signalCount += 1
+        if(self.signalCount) == signalCount:
+            self.keepProbing = False
     def clock(self):
         '''
             Convert to seconds because that's what the

@@ -7,21 +7,21 @@ import sys
 # uniqId = sys.argv[1]
 
 # simulation duration and numrequest
-requestPerClientOnAverage = 400
+requestPerClientOnAverage = 700
 numClients = [20]
 numServers = [12]
-numWorkload = [50]
+numWorkload = [300]
 simulationDuration = [ requestPerClientOnAverage * numClients[0]]
 seed = [int(time.time())]
 numRequests = [requestPerClientOnAverage * numClients[0]]
 # clientTypes = ["C3"]
 # clientTypes = ["Pod2"]
 # clientTypes = ["L2"]
-clientTypes = ["Prequal"]
-# clientTypes = ["PALB"]
+# clientTypes = ["Prequal"]
+clientTypes = ["PALB"]
 logFolder = clientTypes[0]
 # utilization = [0.4, 0.45]
-utilization = [0.75]
+utilization = [0.45]
 workloadModel = ["poisson"] # 生成task的速率，支持泊松分布和常量分布。分布的具体参数要参考utilization
 
 # server configuration
@@ -29,11 +29,12 @@ serverConcurrency = [4] # 实际上就是resource capacity，可以模拟并发�
 serviceTime = [4] # service time表示server model的参数。例如在指数分布中，service time表示指数分布的lambda
 serviceTimeModel = ["random.expovariate"]
 probeCostFraction = [0.05]
-# probeInterval = [5]
+# probe Interval only works in Prequal
+probeInterval = [5]
 # probeInterval = [1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 12.0, 15.0, 17.0, 20.0, 22.0]
-probeInterval = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
-                     11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
-                      25.0, 30.0, 40.0, 50]
+# probeInterval = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+#                      11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
+#                       25.0, 30.0, 40.0, 50]
 # probeInterval = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0]
 replicationFactor = [1] # 这个已经没有用了，已经在代码中设置为len(serverList)
     # expScenario是server的异构设置
@@ -43,7 +44,7 @@ replicationFactor = [1] # 这个已经没有用了，已经在代码中设置为
     # timeVaryingServiceTimeServers：每个server的service time在经过intervalParam之后会改变
     # 50%的概率不变，50%的概率service time乘上 1 / （1 + timeVaryingDrift）===
     # 例如intervalParam = 10，timeVaryingDrift = 5，那么每个server的service time在第10个时间间隔之后会有50%的改变变为原来的1/6
-expScenario = ["timeVaryingServiceTimeServers"]
+expScenario = ["base"]
 slowServerFraction = [0]
 slowServerSlowness = [0]
 # slowServerFraction = [0.3, 0.5, 0.7]

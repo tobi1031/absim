@@ -22,7 +22,6 @@ def printMonitorTimeSeriesToFile(fileDesc, prefix, monitor):
         fileDesc.write("%s %s %s\n" % (prefix, entry[0], entry[1]))
 
 
-
 def runExperiment(args):
     print("setting up environment")
     # Set the random seed
@@ -167,7 +166,8 @@ def runExperiment(args):
                           cubicBeta=args.cubicBeta,
                           hysterisisFactor=args.hysterisisFactor,
                           probeInterval=args.probeInterval,
-                          demandWeight=clientWeights[i])
+                          demandWeight=clientWeights[i],
+                          concurrency=args.serverConcurrency)
         clients.append(c)
 
     # Start workload generators (analogous to YCSB)
@@ -188,7 +188,6 @@ def runExperiment(args):
              1/float(args.serviceTime))
         interArrivalTime = 1/float(arrivalRate)
 
-    print(f"creating {args.numWorkload} workloads with interArrivalTime {interArrivalTime} model {args.workloadModel} model_param {interArrivalTime * args.numWorkload} numreqeust {args.numRequests}")
     for i in range(args.numWorkload):
         w = workload.Workload(i, 
                               latencyMonitor,
@@ -209,6 +208,9 @@ def runExperiment(args):
     print(f"Starting simulation with duration: {args.simulationDuration}")
     env.env.run(until=args.simulationDuration)
     end_time = time.time()
+    print(f"creating {args.numWorkload} workloads with total interArrivalTime {interArrivalTime} \
+        invidiual interArrivalTime {interArrivalTime * args.numWorkload} \
+        model {args.workloadModel} model_param {interArrivalTime * args.numWorkload} numreqeust {args.numRequests}")
     print(f"Simulation completed at env-time:", env.env.now, ", event left:", len(env.env._queue), ", real time passed:", end_time - start_time, "seconds")
     left_requests = []
     for w in workloadGens:
@@ -240,6 +242,10 @@ def runExperiment(args):
                                            namingPrefix), 'w')
     serverRRFD = open("../%s/%s_serverRR" % (args.logFolder,
                                              namingPrefix), 'w')
+    serverUtilFD = open("../%s/%s_serverUtil" % (args.logFolder,
+                                                 namingPrefix), 'w')
+    modelFD = open("../%s/%s_Model" % (args.logFolder,
+                                       namingPrefix), 'w')
     for clientNode in clients:
         # client_id timestamp server_id pending_request_count
         printMonitorTimeSeriesToFile(pendingRequestsFD,
@@ -263,6 +269,10 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(edScoreFD,
                                      clientNode.id,
                                      clientNode.edScoreMonitor)
+        if args.clientTypes == "PALB":
+            printMonitorTimeSeriesToFile(modelFD,
+                                        clientNode.id,
+                                        clientNode.modelMonitor)
     for serv in servers:
         print("--------------server", serv.id, "--------------------")
         print(f"waitMon length: {len(serv.waitMon)} actMon length: {len(serv.actMon)}")
@@ -279,6 +289,11 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(serverRRFD,
                                      serv.id,
                                      serv.serverRRMonitor)
+
+        printMonitorTimeSeriesToFile(serverUtilFD,
+                                    serv.id,
+                                    serv.utilizationMonitor)
+        
         print( "Waiting Mean:", serv.waitMon.mean(), "Action Mean:", serv.actMon.mean())       # Changed from serv.queueResource.waitMon.mean()
 
     print( "------- Latency ------")
