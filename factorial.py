@@ -7,11 +7,11 @@ import sys
 # uniqId = sys.argv[1]
 
 # simulation duration and numrequest
-requestPerClientOnAverage = 700
-numClients = [20]
-numServers = [12]
-numWorkload = [300]
-simulationDuration = [ requestPerClientOnAverage * numClients[0]]
+requestPerClientOnAverage = 150
+numClients = [100]
+numServers = [40]
+numWorkload = [200]
+simulationDuration = [ 10 * requestPerClientOnAverage * numClients[0]]
 seed = [int(time.time())]
 numRequests = [requestPerClientOnAverage * numClients[0]]
 # clientTypes = ["C3"]
@@ -20,8 +20,8 @@ numRequests = [requestPerClientOnAverage * numClients[0]]
 # clientTypes = ["Prequal"]
 clientTypes = ["PALB"]
 logFolder = clientTypes[0]
-# utilization = [0.4, 0.45]
-utilization = [0.45]
+utilization = [0.1, 0.45, 0.7, 1.0]
+# utilization = [1.0]
 workloadModel = ["poisson"] # 生成task的速率，支持泊松分布和常量分布。分布的具体参数要参考utilization
 
 # server configuration
@@ -30,13 +30,13 @@ serviceTime = [4] # service time表示server model的参数。例如在指数分
 serviceTimeModel = ["random.expovariate"]
 probeCostFraction = [0.05]
 # probe Interval only works in Prequal
-probeInterval = [5]
+probeInterval = [10]
 # probeInterval = [1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 12.0, 15.0, 17.0, 20.0, 22.0]
 # probeInterval = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
 #                      11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0,
 #                       25.0, 30.0, 40.0, 50]
 # probeInterval = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0]
-replicationFactor = [1] # 这个已经没有用了，已经在代码中设置为len(serverList)
+replicationFactor = [3] # 这个已经没有用了，已经在代码中设置为len(serverList)
     # expScenario是server的异构设置
     # base：所有server的service time都相同
     # multipleServiceTimeServers：所有server的service time都不同，从低到高排列
@@ -44,16 +44,17 @@ replicationFactor = [1] # 这个已经没有用了，已经在代码中设置为
     # timeVaryingServiceTimeServers：每个server的service time在经过intervalParam之后会改变
     # 50%的概率不变，50%的概率service time乘上 1 / （1 + timeVaryingDrift）===
     # 例如intervalParam = 10，timeVaryingDrift = 5，那么每个server的service time在第10个时间间隔之后会有50%的改变变为原来的1/6
-expScenario = ["base"]
+expScenario = ["timeVaryingServiceTimeServers"]
 slowServerFraction = [0]
 slowServerSlowness = [0]
 # slowServerFraction = [0.3, 0.5, 0.7]
 # slowServerSlowness = [0.8, 0.5, 0.3]
 # timeVaryingDrift = [0]
 # intervalParam = [10, 50, 100, 200, 300, 500]
-intervalParam = [10]
-timeVaryingDrift = [-0.5]
+intervalParam = [100]
+timeVaryingDrift = [3]
 # service rate 乘上(1+timeVaryingDrift)，因此service time除以(1+timeVaryingDrift)
+# 所以当timeVaryDrift为3，则service time其实是变短了
 
 # client configuration
 demandSkew = [0.0] # heavy client的总流量占比
@@ -71,7 +72,7 @@ nwLatencySigma = [0.083]
 #  "weighted_response_time", "primary", "pendingXserviceTime",
 #  "clairvoyant", "expdelay", "ds"]
 # 实际上是C3以及其他所有对照组
-selectionStrategy = ["expDelay"] 
+selectionStrategy = ["random"] 
 
 # C3 related parameters
 rateInterval = [20]
@@ -225,7 +226,7 @@ for combination in PARAM_COMBINATIONS:
                    probeInterval,
                    logFolder,
                    backpressure)
-        # print(cmd)
+        print(cmd)
         proc = subprocess.Popen(cmd.split(),
                                 stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,

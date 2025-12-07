@@ -47,6 +47,7 @@ def create_client(client_type, id_, serverList, replicaSelectionStrategy,
     elif client_type == "Prequal":
         return PrequalClient(id_=id_, servers=serverList, probe_interval=probeInterval, demandWeight=demandWeight)
     elif client_type == "PALB":
-        return PALBClient(id_=id_, servers=serverList, demandWeight=demandWeight, concurrency=concurrency)
+        return PALBClient(id_=id_, servers=serverList, demandWeight=demandWeight, 
+                        concurrency=concurrency, accessPattern=accessPattern, replicationFactor=replicationFactor)
     else:
         raise ValueError(f"Unknown client type: {client_type}")

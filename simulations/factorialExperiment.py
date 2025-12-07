@@ -148,6 +148,21 @@ def runExperiment(args):
     assert sum(clientWeights) > 0.99 * args.numClients
     assert sum(clientWeights) <= args.numClients
 
+    # This is where we set the inter-arrival times based on
+    # the required utilization level and the service time
+    # of the overall server pool.
+    arrivalRate = 0
+    interArrivalTime = 0
+    if (len(serviceRatePerServer) > 0):
+        print(serviceRatePerServer)
+        arrivalRate = (args.utilization * sum(serviceRatePerServer))
+        interArrivalTime = 1/float(arrivalRate)
+    else:
+        arrivalRate = args.numServers *\
+            (args.utilization * args.serverConcurrency *
+             1/float(args.serviceTime))
+        interArrivalTime = 1/float(arrivalRate)
+
     # Start the clients
     print(f"creating {args.numClients} clients of type {args.clientTypes}")
     for i in range(args.numClients):
@@ -173,21 +188,6 @@ def runExperiment(args):
     # Start workload generators (analogous to YCSB)
     latencyMonitor = Monitor(name="Latency")
 
-    # This is where we set the inter-arrival times based on
-    # the required utilization level and the service time
-    # of the overall server pool.
-    arrivalRate = 0
-    interArrivalTime = 0
-    if (len(serviceRatePerServer) > 0):
-        print(serviceRatePerServer)
-        arrivalRate = (args.utilization * sum(serviceRatePerServer))
-        interArrivalTime = 1/float(arrivalRate)
-    else:
-        arrivalRate = args.numServers *\
-            (args.utilization * args.serverConcurrency *
-             1/float(args.serviceTime))
-        interArrivalTime = 1/float(arrivalRate)
-
     for i in range(args.numWorkload):
         w = workload.Workload(i, 
                               latencyMonitor,
@@ -210,7 +210,8 @@ def runExperiment(args):
     end_time = time.time()
     print(f"creating {args.numWorkload} workloads with total interArrivalTime {interArrivalTime} \
         invidiual interArrivalTime {interArrivalTime * args.numWorkload} \
-        model {args.workloadModel} model_param {interArrivalTime * args.numWorkload} numreqeust {args.numRequests}")
+        model {args.workloadModel} model_param {interArrivalTime * args.numWorkload} numreqeust {args.numRequests} \
+        probe interval {interArrivalTime / args.numClients}")
     print(f"Simulation completed at env-time:", env.env.now, ", event left:", len(env.env._queue), ", real time passed:", end_time - start_time, "seconds")
     left_requests = []
     for w in workloadGens:
@@ -220,7 +221,7 @@ def runExperiment(args):
     #
     # Print a bunch of timeseries
     #
-    namingPrefix = args.expPrefix +"_"+ str(args.probeInterval)
+    namingPrefix = args.selectionStrategy + '_' +  str(args.utilization)
     pendingRequestsFD = open("../%s/%s_PendingRequests" %
                              (args.logFolder,
                               namingPrefix), 'w')
@@ -246,6 +247,8 @@ def runExperiment(args):
                                                  namingPrefix), 'w')
     modelFD = open("../%s/%s_Model" % (args.logFolder,
                                        namingPrefix), 'w')
+    probeRateFD = open("../%s/%s_ProbeRate" % (args.logFolder,
+                                               namingPrefix), 'w')
     for clientNode in clients:
         # client_id timestamp server_id pending_request_count
         printMonitorTimeSeriesToFile(pendingRequestsFD,
@@ -269,10 +272,17 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(edScoreFD,
                                      clientNode.id,
                                      clientNode.edScoreMonitor)
+        print(clientNode.id, "choose error rate", clientNode.chooseErrorCount / clientNode.totalCount)
+
         if args.clientTypes == "PALB":
             printMonitorTimeSeriesToFile(modelFD,
                                         clientNode.id,
                                         clientNode.modelMonitor)
+            printMonitorTimeSeriesToFile(probeRateFD,
+                                        clientNode.id,
+                                        clientNode.probeIntervalMonitor)
+        if args.clientTypes == 'Prequal':
+            printMonitorTimeSeriesToFile(probeRateFD, clientNode.id, clientNode.probeIntervalMonitor)
     for serv in servers:
         print("--------------server", serv.id, "--------------------")
         print(f"waitMon length: {len(serv.waitMon)} actMon length: {len(serv.actMon)}")
@@ -293,7 +303,6 @@ def runExperiment(args):
         printMonitorTimeSeriesToFile(serverUtilFD,
                                     serv.id,
                                     serv.utilizationMonitor)
-        
         print( "Waiting Mean:", serv.waitMon.mean(), "Action Mean:", serv.actMon.mean())       # Changed from serv.queueResource.waitMon.mean()
 
     print( "------- Latency ------")

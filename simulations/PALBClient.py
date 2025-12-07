@@ -19,7 +19,7 @@ class LinearModelRLS:
         x2 = service_time
         y = total_response_latency
     """
-    def __init__(self, num_features=2, delta=1.0, lambda_=0.99):
+    def __init__(self, num_features=2, delta=1.0, lambda_=0.7):
         """
         Initialize the RLS model.
         
@@ -33,7 +33,7 @@ class LinearModelRLS:
         # Weights: [w0 (bias), w1, w2]
         self.w = np.zeros(num_features + 1)
         # Inverse correlation matrix P, numpy eye return a 2-D array with ones on the diagonal and zeros elsewhere.
-        self.P = np.eye(num_features + 1) / delta
+        self.p = np.eye(num_features + 1) / delta
         self.lambda_ = lambda_
 
     def predict(self, x1, x2):
@@ -47,12 +47,12 @@ class LinearModelRLS:
         # Prediction error
         e = y - np.dot(self.w, x)
         # Gain vector, @ represents matrix multiplication
-        Px = self.P @ x
+        Px = self.p @ x
         gain = Px / (self.lambda_ + x @ Px)
         # Update weights
         self.w += gain * e
         # Update inverse correlation matrix
-        self.P = (self.P - np.outer(gain, Px)) / self.lambda_
+        self.p = (self.p - np.outer(gain, Px)) / self.lambda_
 
 
 class PALBClient:
@@ -65,8 +65,9 @@ class PALBClient:
     """
 
     def __init__(self, id_, servers, demandWeight,
-                 base_probe_interval=5, min_probe_interval=2, max_probe_interval=10,
-                 concurrency=4):
+                 base_probe_interval=5, min_probe_interval=6, max_probe_interval=100,
+                 concurrency=4, accessPattern="uniform", replicationFactor=3,
+                 replica_select_strategy="expDelay"):
         """
         Initializes the PALB client.
         
@@ -81,14 +82,18 @@ class PALBClient:
         self.servers = servers
         self.demandWeight = demandWeight
         self.concurrency = concurrency
+        self.accessPattern = accessPattern
+        self.replicationFactor = replicationFactor
+        self.replica_select_strategy = replica_select_strategy
+        self._rr_counter = 0
 
         self.base_probe_interval = base_probe_interval
         self.min_probe_interval = min_probe_interval
         self.max_probe_interval = max_probe_interval
-        self.m = 3
-        self.D = 1.4
-        self.gamma = 0.9
-        self.scale_factor = 6.5
+        self.m = 6
+        self.p = 4
+        self.gamma = 10
+        self.scale_factor = 2
         
         # Core state tracking
         self.pendingRequestsMap = {s: 0 for s in servers}
@@ -97,6 +102,7 @@ class PALBClient:
 
         # --- PALB Specific State ---
         # One predictive model per server
+        self.index = 2
         self.prediction_models = {s: LinearModelRLS() for s in servers}
         # Store the latest probe feedback for quick decision-making
         self.latest_probe_feedback = {s: None for s in servers}
@@ -111,6 +117,10 @@ class PALBClient:
         self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
         self.tokenMonitor = Monitor(name="TokenMonitor")
         self.modelMonitor = Monitor(name="ModelMonitor")
+        self.probeIntervalMonitor = Monitor(name="ProbeRateMonitor")
+        self.chooseErrorRateMonitor = Monitor(name="chooseErrorRateMonitor")
+        self.chooseErrorCount = 0
+        self.totalCount = 0
 
         # Start the asynchronous probing loop
         self.signalCount = 0
@@ -130,21 +140,29 @@ class PALBClient:
         For now, we use a fixed interval, but this can be enhanced.
         """
         # scale utilization to [0, 5]
-        inner_value = self.latest_probe_feedback[server]['utilization'] * self.scale_factor - math.pow(self.D / self.gamma, 1.0 / 3)
-        if inner_value < 0:
-            inner_value = 0.1
-        calculated_internal = self.m + self.gamma * math.pow(inner_value, 3)
+        # inner_value = 
+        calculated_internal = self.m + self.gamma * math.pow( 
+            self.latest_probe_feedback[server]['utilization'] * self.scale_factor - math.pow(self.p / self.gamma, 1.0 / 3),
+            3)
 
         new_interval =  min(calculated_internal, self.max_probe_interval)
         new_interval = max(self.min_probe_interval, new_interval)
         
+        new_interval = 12
         self.intervalTracker[server] = new_interval
 
-        print("client", self.id, "server", server.id, "new_interval", new_interval,
-              "utilization", self.latest_probe_feedback[server]['utilization'],
-              "scaled utilization", self.latest_probe_feedback[server]['utilization'] * self.scale_factor,
-              "inner_value", inner_value,
-              "calculated_internal", calculated_internal)
+
+        value = str(server.id) + ' ' + \
+                str(self.latest_probe_feedback[server]['utilization']) + ' ' + \
+                str(self.latest_probe_feedback[server]['utilization'] * self.scale_factor) + ' ' + \
+                str(calculated_internal) + ' ' + str(new_interval)
+        self.probeIntervalMonitor.observe( value = value)
+
+        # print("client", self.id, "server", server.id, "new_interval", new_interval,
+        #       "utilization", self.latest_probe_feedback[server]['utilization'],
+        #       "scaled utilization", self.latest_probe_feedback[server]['utilization'] * self.scale_factor,
+        #       "inner_value", inner_value,
+        #       "calculated_internal", calculated_internal)
 
     def _send_probe(self, server):
         """Sends a single probe to a server and updates the model upon response."""
@@ -154,18 +172,20 @@ class PALBClient:
         
         estimated_network_delay = feedback['nwDelay']       # network是独立的，包含了往返延迟
         # service_delay是模拟计算，不是实际的
-        estimated_service_delay = feedback["serviceTime"] * (feedback["queueSizeBefore"] ** 1) / self.concurrency
-        print(server, "feedback", feedback)
+        estimated_service_delay = feedback["serviceTime"] * (feedback["queueSizeAfter"] ** self.index)
         ground_truth_latency = estimated_network_delay + feedback['serviceTime'] + feedback['waitingTime']
 
         # --- Update the predictive model ---
         model = self.prediction_models[server]
         model.update(estimated_network_delay, estimated_service_delay, ground_truth_latency)
         
+        # print("server", server.id, "feedback", feedback)
         # --- Cache the latest feedback for scheduling ---
         self.latest_probe_feedback[server] = {
             'network_delay': estimated_network_delay,
-            'service_time': estimated_service_delay,
+            'service_time': feedback['serviceTime'] + feedback['waitingTime'],
+            'queue_size_before': feedback['queueSizeBefore'],
+            'queue_size_after': feedback['queueSizeAfter'],
             'utilization': feedback['utilization'],
             'feedback_raw': feedback
         }
@@ -176,41 +196,81 @@ class PALBClient:
     def _async_probing_loop(self, server):
         """Background process that probes each server at a (potentially) dynamic rate."""
         while self.keepProbing:
-            print(f"Probing {server.id} at interval {self.intervalTracker[server]}")
+            # print(f"Probing {server.id} at interval {self.intervalTracker[server]} signalCount {self.signalCount}")
             env.env.process(self._send_probe(server))
                 # Wait before probing the next server (or the same one again in next cycle)
                 # yield env.env.timeout(10)
             # Wait for a full cycle before starting the next
             yield env.env.timeout(self.intervalTracker[server])
 
-    def schedule(self, task):
+    def schedule(self, task, replicaSet=None):
         """Main scheduling logic: choose the server with the lowest predicted latency."""
         best_server = None
-        best_predicted_latency = float('inf')
+        best_score = float('inf')
 
-        for server in self.servers:
+        if (self.accessPattern == "uniform"):
+            firstReplicaIndex = random.randint(0, len(self.servers) - 1)
+        elif(self.accessPattern == "zipfian"):
+            firstReplicaIndex = np.random.zipf(1.5) % len(self.servers)
+
+        if (replicaSet is None):
+            replicaSet = [self.servers[i % len(self.servers)]
+                          for i in range(firstReplicaIndex,
+                                         firstReplicaIndex +
+                                         self.replicationFactor)]
+
+        for server in replicaSet:
             feedback = self.latest_probe_feedback[server]
             if feedback is None:
                 # Fallback: if no probe data, use pending requests as a proxy
                 score = self.pendingRequestsMap[server]
             else:
-                # Use the trained model to predict latency, score is predicted latency actually
-                model = self.prediction_models[server]
-                score = model.predict(feedback['network_delay'], feedback['service_time'])
+                # Calculate score based on the selected strategy
+                if self.replica_select_strategy == "expDelay":
+                    # Use the trained model to predict latency, score is predicted latency actually
+                    model = self.prediction_models[server]
+                    score = model.predict(feedback['network_delay'], 
+                        (feedback["queue_size_after"] ** self.index) * feedback['service_time'])
+                elif self.replica_select_strategy == "LOR":
+                    # Score equals queue length
+                    score = feedback["queue_size_after"]
+                elif self.replica_select_strategy == "round_robin":
+                    # For round-robin, we need to implement a different selection mechanism
+                    # We'll use a simple counter-based approach
+                    score = self.servers[self._rr_counter % len(self.servers)]
+                    self._rr_counter += 1
+                elif self.replica_select_strategy == "queueLenXserviceTime":
+                    # Score equals queueLen * serviceTime
+                    score = feedback["queue_size_after"] * feedback['service_time']
+                elif self.replica_select_strategy == "random":
+                    # Random score
+                    score = random.random()
+                else:
+                    # Default to expDelay if unknown strategy
+                    model = self.prediction_models[server]
+                    score = model.predict(feedback['network_delay'], 
+                        (feedback["queue_size_after"] ** self.index) * feedback['service_time'])
 
-            if score < best_predicted_latency:
-                best_predicted_latency = score
+            if score < best_score:
+                best_score = score
                 best_server = server
 
         # Log the prediction for monitoring
         if best_server and self.latest_probe_feedback[best_server] is not None:
             fb = self.latest_probe_feedback[best_server]['feedback_raw']
-            self.edScoreMonitor.observe(f"{best_server.id} {fb['queueSizeAfter']} {fb['serviceTime']} {best_predicted_latency} {self.pendingRequestsMap[best_server]}")
+            self.edScoreMonitor.observe(f"{best_server.id} {fb['queueSizeAfter']} {fb['serviceTime']} {best_score} {self.pendingRequestsMap[best_server]}")
 
         # fall back to random
-        best_server = None
         if best_server is None:
-            best_server = random.choice(self.servers)
+            best_server = random.choice(replicaSet)
+
+        value = [str(server.serviceTime)+' ' for server in replicaSet]
+        if best_server.serviceTime != min(x.serviceTime for x in replicaSet):
+            self.chooseErrorCount += 1
+        self.totalCount += 1
+        self.chooseErrorRateMonitor.observe(value = ' '.join(value) + ' ' + str(best_server.serviceTime) + ' ' + str(self.chooseErrorCount/self.totalCount))            
+        # print("service rate list", value, "choose ", best_server.serviceTime, "predict latency", best_predicted_latency, "error rate", self.chooseErrorCount/self.totalCount)
+
 
         self._send_task(task, best_server)
 

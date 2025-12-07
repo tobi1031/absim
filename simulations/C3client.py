@@ -19,7 +19,7 @@ class C3Client():
         self.id = id_
         self.serverList = serverList
         self.accessPattern = accessPattern
-        self.replicationFactor = len(serverList)
+        self.replicationFactor = replicationFactor
         self.REPLICA_SELECTION_STRATEGY = replicaSelectionStrategy
         # Initialize our custom monitors
         from monitor import Monitor
@@ -29,6 +29,9 @@ class C3Client():
         self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
         self.tokenMonitor = Monitor(name="TokenMonitor")
         self.edScoreMonitor = Monitor(name="edScoreMonitor")
+        self.chooseErrorRateMonitor = Monitor(name="chooseErrorRateMonitor")
+        self.chooseErrorCount = 0
+        self.totalCount = 0
         # self.backpressure = backpressure    # True/False
         self.backpressure = False
         # self.shadowReadRatio = shadowReadRatio
@@ -101,6 +104,9 @@ class C3Client():
         self.signalCount = 0
         self.keepProbing = True
 
+        # Add round-robin counter for round-robin scheduling
+        self.roundRobinCounter = 0
+
     def signalDone(self, signalCount):
         self.signalCount += 1
         if(self.signalCount) == signalCount:
@@ -114,7 +120,7 @@ class C3Client():
         return env.env.now/1000.0
 
     def schedule(self, task, replicaSet=None):
-        replicaSet = self.serverList
+        # replicaSet = self.serverList
         replicaToServe = None
         firstReplicaIndex = None
 
@@ -135,6 +141,15 @@ class C3Client():
         if(self.backpressure is False):
             sortedReplicaSet = self.sort(replicaSet)
             replicaToServe = sortedReplicaSet[0]
+
+            value = [str(server.serviceTime)+' ' for server in sortedReplicaSet]
+            if replicaToServe.serviceTime != min(x.serviceTime for x in sortedReplicaSet):
+                self.chooseErrorCount += 1
+            self.totalCount += 1
+            self.chooseErrorRateMonitor.observe(value = ' '.join(value) + ' ' + str(replicaToServe.serviceTime) + ' ' + str(self.chooseErrorCount/self.totalCount))
+            # print("service rate list", value, "choose ", replicaToServe.serviceTime, "error rate", self.chooseErrorCount/self.totalCount)
+
+
             self.sendRequest(task, replicaToServe)
             # 记得设置为0
             self.maybeSendShadowReads(replicaToServe, replicaSet)
@@ -143,8 +158,8 @@ class C3Client():
 
     def sendRequest(self, task, replicaToServe):
         delay = constants.get_nw_latency()
-        print("[Client.sendRequest]", self.id, "sending task", task.id, "to replicaToServe", replicaToServe.id,
-              ", network delay", delay, ", issue at time", env.env.now)
+        # print("[Client.sendRequest]", self.id, "sending task", task.id, "to replicaToServe", replicaToServe.id,
+            #   ", network delay", delay, ", issue at time", env.env.now)
         # Immediately send out request
         messageDeliveryProcess = DeliverMessageWithDelay()
         env.env.process(messageDeliveryProcess.run(task, delay, replicaToServe))
@@ -168,6 +183,7 @@ class C3Client():
         replicaSet = originalReplicaSet[0:]
 
         if(self.REPLICA_SELECTION_STRATEGY == "random"):
+            # print("random picking")
             # Pick a random node for the request.
             # Represents SimpleSnitch + uniform request access.
             # Ignore scores and everything else.
@@ -231,6 +247,12 @@ class C3Client():
                     if ((firstNodeScore - newNodeScore)/firstNodeScore
                        > badnessThreshold):
                         replicaSet.sort(key=self.dsScores.get)
+        elif(self.REPLICA_SELECTION_STRATEGY == "round_robin"):
+            # Round-robin scheduling - select the next server in rotation
+            selected_index = self.roundRobinCounter % len(replicaSet)
+            self.roundRobinCounter += 1
+            # Move the selected server to the front
+            replicaSet[0], replicaSet[selected_index] = replicaSet[selected_index], replicaSet[0]
         else:
             print(self.REPLICA_SELECTION_STRATEGY)
             assert False, "REPLICA_SELECTION_STRATEGY isn't set or is invalid"
@@ -346,7 +368,7 @@ class ResponseHandler(Process):
         yield task.completionEvent
 
         delay = constants.get_nw_latency()
-        print("[ResponseHandler] task", task.id, "sent back from", replicaThatServed.id, "to client", client.id, "with network delay", delay)
+        # print("[ResponseHandler] task", task.id, "sent back from", replicaThatServed.id, "to client", client.id, "with network delay", delay)
         yield env.env.timeout(delay)
 
         # OMG request completed. Time for some book-keeping
@@ -368,7 +390,7 @@ class ResponseHandler(Process):
         metricMap = task.completionEvent.value
         metricMap["responseTime"] = client.responseTimesMap[replicaThatServed]
         metricMap["nw"] = metricMap["responseTime"] - metricMap["serviceTime"]
-        print("[ResponseHandler] client", client.id, "received", task.id, "metricMap", metricMap)
+        # print("[ResponseHandler] client", client.id, "received", task.id, "metricMap", metricMap)
         client.updateEma(replicaThatServed, metricMap)
         client.receiveRate[replicaThatServed].add(1)
 

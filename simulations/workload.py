@@ -17,6 +17,8 @@ class Workload(Process):
         self.model = model
         self.model_param = model_param
         self.numRequests = int(numRequests + 1)
+        self.leftLevel = 0.9
+        self.totalRequest = int(numRequests + 1)
         self.signalCount = signalCount
         self.total = sum(client.demandWeight for client in self.clientList)
         # Simulation.Process.__init__(self, name='Workload' + str(id_))
@@ -28,6 +30,9 @@ class Workload(Process):
         taskCounter = 0
 
         while(self.numRequests > 0):
+            if self.numRequests / self.totalRequest < self.leftLevel:
+                print(self.leftLevel * 100, "percent done")
+                self.leftLevel -= 0.1 
             # naming task by workload_id+taskCounter
             taskToSchedule = task.Task(id_ = "Task" + str(self.id) + "." + str(taskCounter) ,
                                        latencyMonitor = self.latencyMonitor, isProbe = False)
@@ -54,6 +59,7 @@ class Workload(Process):
             self.numRequests -= 1
         
         for clientNode in self.clientList:
+            # print("workload", self.id, "signaling done to", clientNode.id)
             clientNode.signalDone(self.signalCount)
 
     def weightedChoice(self):

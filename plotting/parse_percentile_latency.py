@@ -101,7 +101,7 @@ def main():
 
         # 过滤 timestamp >= 2000 的数据（去除预热）
         # print(f"df.shape: {df.shape}")
-        filtered_df = df[df["timestamp"] >= 500]
+        filtered_df = df[df["timestamp"] >= 100]
 
         if filtered_df.empty:
             print(f"警告：文件 {filename} 在 timestamp>=2000 后无数据。")
@@ -148,23 +148,6 @@ def main():
             line = ' '.join(str(item) for item in lst)
             f.write(line + '\n')
     print(f"Percentile latency data written to {percentile_latency_over_probe_interval}")
-
-    # smoothed_list_to_write = [smooth_to_u_shape_simple(lst) for lst in list_to_write]
-    # smoothed_percentile_latency_over_probe_interval = "./smoothed_percentile_latency_over_probe_interval.txt"
-    # with open(smoothed_percentile_latency_over_probe_interval, "w", encoding="utf-8") as f:
-    #     for lst in smoothed_list_to_write:
-    #         line = ' '.join(str(item) for item in lst)
-    #         f.write(line + '\n')
-    # print(f"Smoothed percentile latency data written to {smoothed_percentile_latency_over_probe_interval}")
-
-    # return 
-
-
-
-
-
-
-    # waste down here
 
     # 转为 NumPy 数组便于绘图
     sorted_intervals = np.array(sorted_probe_interval)

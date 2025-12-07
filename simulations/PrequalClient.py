@@ -23,7 +23,7 @@ class PrequalClient:
 
     def __init__(self, id_, servers, demandWeight, mode=MODE_ASYNC,
                  pool_size=16, probe_timeout=100, probe_interval = 0.5, 
-                 r_probe=3, r_remove=1, QRIF=0.6):
+                 r_probe=6, r_remove=1, QRIF=0.6):
         """
         Initializes the Prequal client.
         
@@ -69,6 +69,11 @@ class PrequalClient:
         self.receiveRateMonitor = Monitor(name="ReceiveRateMonitor")
         self.tokenMonitor = Monitor(name="TokenMonitor")
         self.edScoreMonitor = Monitor(name="edScoreMonitor")# Will log HCL components
+        self.probeIntervalMonitor = Monitor(name="probeIntervalMonitor")
+        self.lastProbeTime = 0
+        self.chooseErrorRateMonitor = Monitor(name="chooseErrorRateMonitor")
+        self.chooseErrorCount = 0
+        self.totalCount = 1
         
         # --- Distribution Tracker ---
         self.queue_size_distribution = NormalDistributionTracker()
@@ -76,8 +81,6 @@ class PrequalClient:
         # Start async probing loop if in async mode
         self.signalCount = 0
         self.keepProbing = True
-        if self.mode == self.MODE_ASYNC:
-            env.env.process(self._async_probing_loop())
 
     def signalDone(self, signalCount):
         self.signalCount += 1
@@ -107,16 +110,15 @@ class PrequalClient:
 
     def _async_probing_loop(self):
         """Background process that continuously refills the probe pool."""
-        while self.keepProbing:
-            # Determine how many probes to send based on r_probe and current pool state
-            # Simplified: just send one probe per loop iteration at a fixed rate
-            # A more accurate model would tie it to query arrival rate.
-
-            server_to_probe = random.sample(self.servers, k=min(self.r_probe, len(self.servers)))
-            for s in server_to_probe:
-                # print(f"PrequalClient {self.id} Sending async probe to server {s.id}")
-                env.env.process(self._send_async_probe(s))
-            yield env.env.timeout(self.probe_interval) # Adjust probing interval as needed
+        # Simplified to perform just one iteration of probing
+        # Determine how many probes to send based on r_probe and current pool state
+        self.probeIntervalMonitor.observe(env.env.now - self.lastProbeTime)
+        self.lastProbeTime = env.env.now
+        server_to_probe = random.sample(self.servers, k=min(self.r_probe, len(self.servers)))
+        for s in server_to_probe:
+            # print(f"PrequalClient {self.id} Sending async probe to server {s.id}")
+            env.env.process(self._send_async_probe(s))
+        # Removed the yield and loop to make it a one-time operation
 
     def _send_async_probe(self, server):
         """Sends an async probe and adds the result to the pool upon receipt."""
@@ -206,6 +208,10 @@ class PrequalClient:
 
     def schedule(self, task):
         """Main scheduling logic using the Prequal HCL rule."""
+        # Execute _async_probing_loop once for each task scheduled
+        if self.mode == self.MODE_ASYNC:
+            self._async_probing_loop()
+            
         # Select candidate probes based on mode
         candidate_probes = []
         if self.mode == self.MODE_SYNC:

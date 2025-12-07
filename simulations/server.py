@@ -28,7 +28,7 @@ class Server():
 
         self.last_arrive_timestamp = 0
         self.real_time_arrive_interval = 0
-        self.real_time_service_time = 0
+        self.real_time_service_time = self.serviceTime
         self.real_time_utilization = 0
 
 
@@ -69,7 +69,9 @@ class Executor(Process):
 
     def run(self):
         start = env.env.now
-        queueSizeBefore = self.server.queueResource.count
+        queueSizeBefore = len(self.server.queueResource.queue) - self.server.queueResource.count
+        if queueSizeBefore < 0:
+            queueSizeBefore = 0
 
         with self.server.queueResource.request(priority=[10 if self.task.isProbe else 20]) as req:
             yield req # wait for acess
@@ -93,17 +95,21 @@ class Executor(Process):
             # print("service time", serviceTime, "factor", factor)
             yield env.env.timeout(serviceTime * factor)
 
-        queueSizeAfter = self.server.queueResource.count
-        if not self.task.isProbe:
-            print("server", self.server.id, "task", self.task.id, 
-                  "completed, utilization", self.server.real_time_utilization,
-                  "real time arrive interval", self.server.real_time_arrive_interval,
-                  "real time service time", self.server.real_time_service_time,
-                  "task service time", serviceTime,
-                  "service time param", self.server.serviceTime,
-                  "real time wait time", self.server.real_time_wait_time)
+        queueSizeAfter = len(self.server.queueResource.queue) - self.server.queueResource.count
+        if queueSizeAfter < 0:
+            queueSizeAfter = 0
+        # if not self.task.isProbe:
+        #     print("server", self.server.id, "task", self.task.id, 
+        #           "completed, utilization", self.server.real_time_utilization,
+        #           "real time arrive interval", self.server.real_time_arrive_interval,
+        #           "real time service time", self.server.real_time_service_time,
+        #           "task service time", serviceTime,
+        #           "service time param", self.server.serviceTime,
+        #           "real time wait time", self.server.real_time_wait_time)
         self.task.sigTaskComplete({"waitingTime": waitTime if not self.task.isProbe else self.server.real_time_wait_time,
-                                   "serviceTime": serviceTime if not self.task.isProbe else self.server.real_time_service_time,
+                                #    "serviceTime": serviceTime if not self.task.isProbe else self.server.real_time_service_time,
+                                "serviceTime": self.server.real_time_service_time,
+                                #    "serviceTime": serviceTime,
                                    "queueSizeBefore": queueSizeBefore,
                                    "queueSizeAfter": queueSizeAfter,
                                    "utilization": self.server.real_time_utilization})
